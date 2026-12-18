@@ -12,6 +12,7 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:ingestion": "tsx scripts/mock-ingestion.ts",
+    "provision:user": "tsx scripts/provision-user.ts",
     "start:api": "tsx server/index.ts"
   },
   "dependencies": {

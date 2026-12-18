@@ -12,6 +12,10 @@ React + Vite CMS <-> Express REST API <-> [Phase 2: MongoDB]
 
 The Express API uses Mongoose models, validated REST input, role/object checks, HTTP-only signed sessions, rate limits, security headers and explicit CORS. Google ID tokens are verified server-side against the configured OAuth client ID; only an existing active staff record can sign in.
 
+## Google staff access
+
+Set `GOOGLE_CLIENT_ID` in the API environment and `VITE_GOOGLE_CLIENT_ID` in the frontend environment to the same Google OAuth Web Client ID. To provision the first MIS administrator without exposing a management API, set `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_NAME` in the API environment, restart the API once, then remove those two bootstrap variables. Every later staff member must be provisioned by MIS with a stored role and desk assignment. Google login requests only identity information; it does not request access to individual staff Gmail accounts.
+
 ## Run locally
 
 1. Copy `.env.example` to `.env`; create a free MongoDB Atlas database and set `MONGODB_URI`. Generate a long `SESSION_SECRET`.
@@ -20,6 +24,8 @@ The Express API uses Mongoose models, validated REST input, role/object checks, 
 4. Open http://localhost:5173. API runs on port 4000.
 
 With `DEMO_MODE=true`, the first start seeds synthetic stories and four locally selectable demo users. This endpoint is absent when demo mode is disabled. For Google sign-in, create a Google OAuth web client, add the frontend origin, configure `GOOGLE_CLIENT_ID`, and provision the staff member in `users` before they can enter.
+
+For an approved real staff member, run `npm run provision:user -- staff@example.com editor business`. Roles are `editor`, `layout`, `management`, and `admin`; demo desk slugs are `business`, `markets`, `finance`, and `enterprise`. Google login requires `DEMO_MODE=false`, `GOOGLE_CLIENT_ID`, and `VITE_GOOGLE_CLIENT_ID`.
 
 ## Implemented
 
@@ -30,7 +36,7 @@ With `DEMO_MODE=true`, the first start seeds synthetic stories and four locally 
 
 ## Mocked / pending
 
-- Browser Google Identity button, rich Tiptap editor, drag-and-drop, layout uploads and production deployment.
+- Rich Tiptap editor, drag-and-drop, layout uploads and production deployment.
 - The real integration must only be configured after explicit account authorization. Use a company-owned inbox/folder in production; no address belongs in committed configuration.
 
 ## Supervisor decisions needed
