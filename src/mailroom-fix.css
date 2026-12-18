@@ -1,0 +1,3 @@
+/* Keeps the mailrail outside the active workspace at desktop zoom levels. */
+@media (min-width:781px){main{padding-left:240px}main:before{width:190px;padding-left:22px;padding-right:22px}}
+header .signout{margin-left:auto}
