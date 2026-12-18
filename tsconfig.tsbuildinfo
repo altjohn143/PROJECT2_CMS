@@ -1,0 +1,1 @@
+{"root":["./src/main.tsx","./src/vite-env.d.ts","./server/auth.ts","./server/data.ts","./server/db.ts","./server/fixtures.ts","./server/index.ts","./server/ingestion.test.ts","./server/ingestion.ts","./server/models.ts","./server/policy.test.ts","./server/policy.ts","./server/seed.ts","./vite.config.ts"],"version":"6.0.3"}
