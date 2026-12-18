@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
+    "test:ingestion": "tsx scripts/mock-ingestion.ts",
     "start:api": "tsx server/index.ts"
   },
   "dependencies": {
