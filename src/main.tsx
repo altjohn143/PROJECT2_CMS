@@ -725,11 +725,14 @@ function StoryPage({ u }: { u: Person }) {
   const load = () => {
     api<Story>("/stories/" + id).then((x) => {
       setS(x);
-      if (ed && !ed.isFocused) ed.commands.setContent(x.body || "<p></p>");
+      // A route change can destroy Tiptap while this request is in flight.
+      if (ed && !ed.isDestroyed && !ed.isFocused) ed.commands.setContent(x.body || "<p></p>");
     });
-    api<Staff[]>("/assignees?desk=" + encodeURIComponent(s?.deskId || ""))
-      .then(setP)
-      .catch(() => undefined);
+    if (u.role === "editor" && s?.deskId)
+      api<Staff[]>("/assignees?desk=" + encodeURIComponent(s.deskId))
+        .then(setP)
+        .catch(() => setP([]));
+    else setP([]);
     api<Desk[]>("/desks")
       .then(setD)
       .catch(() => undefined);
@@ -1217,7 +1220,9 @@ function Layout({ u }: { u: Person }) {
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!s) return;
-    const f = new FormData(e.currentTarget);
+    // Keep a stable DOM reference; React clears currentTarget after an await.
+    const form = e.currentTarget;
+    const f = new FormData(form);
     const file = f.get("file");
     if (!(file instanceof File) || !file.size) {
       setN("Choose a proof or final file to upload.");
@@ -1246,7 +1251,7 @@ function Layout({ u }: { u: Person }) {
         }),
       });
       setN("Layout file uploaded to the controlled Drive folder.");
-      e.currentTarget.reset();
+      form.reset();
       load();
       api<Output[]>("/stories/" + s.id + "/layout-outputs").then(setO);
     } catch (x) {
