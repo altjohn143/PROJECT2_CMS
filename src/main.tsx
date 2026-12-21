@@ -186,37 +186,55 @@ function Login({
   const [err, setErr] = useState("");
   useEffect(() => {
     if (!id) return;
-    const s = document.createElement("script");
-    s.src = "https://accounts.google.com/gsi/client";
-    s.async = true;
-    s.onload = () => {
-      window.google?.accounts.id.initialize({
-        client_id: id,
-        callback: async ({ credential }) => {
-          try {
-            const r = await api<{
-              user: { id: string; name: string; role: Role };
-            }>("/auth/google", {
-              method: "POST",
-              body: JSON.stringify({ idToken: credential }),
-            });
-            done({ ...r.user, initials: initials(r.user.name) });
-          } catch (e) {
-            setErr(e instanceof Error ? e.message : "Sign-in failed");
-          }
-        },
-      });
+    const appWindow = window as any;
+    const signIn = async (credential: string) => {
+      setErr("");
+      try {
+        const r = await api<{
+          user: { id: string; name: string; role: Role };
+        }>("/auth/google", {
+          method: "POST",
+          body: JSON.stringify({ idToken: credential }),
+        });
+        done({ ...r.user, initials: initials(r.user.name) });
+      } catch (e) {
+        setErr(e instanceof Error ? e.message : "Sign-in failed");
+      }
+    };
+    appWindow.mbiGoogleSignIn = signIn;
+    const renderGoogleButton = () => {
+      if (!appWindow.mbiGoogleInitialized) {
+        window.google?.accounts.id.initialize({
+          client_id: id,
+          callback: ({ credential }) => appWindow.mbiGoogleSignIn?.(credential),
+        });
+        appWindow.mbiGoogleInitialized = true;
+      }
       const el = document.getElementById("google-login");
-      if (el)
+      if (el) {
+        el.replaceChildren();
         window.google?.accounts.id.renderButton(el, {
           theme: "outline",
           size: "large",
           text: "signin_with",
           width: 280,
         });
+      }
     };
-    document.head.append(s);
-    return () => s.remove();
+    if (window.google?.accounts?.id) {
+      renderGoogleButton();
+      return () => undefined;
+    }
+    let script = document.getElementById("mbi-google-identity") as HTMLScriptElement | null;
+    if (!script) {
+      script = document.createElement("script");
+      script.id = "mbi-google-identity";
+      script.src = "https://accounts.google.com/gsi/client";
+      script.async = true;
+      document.head.append(script);
+    }
+    script.addEventListener("load", renderGoogleButton, { once: true });
+    return () => script?.removeEventListener("load", renderGoogleButton);
   }, [id]);
   return (
     <main className="login">

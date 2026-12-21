@@ -14,6 +14,15 @@ export type StaffRequest = Request & {
 const secret = () =>
   process.env.SESSION_SECRET ||
   (process.env.DEMO_MODE === "true" ? "local-demo-only-change-me" : "");
+export const clearSession = (res: Response) => {
+  const production = process.env.NODE_ENV === "production";
+  return res.clearCookie("mbi_session", {
+    httpOnly: true,
+    sameSite: production ? "none" : "lax",
+    secure: production,
+    path: "/api",
+  });
+};
 export function issueSession(
   res: Response,
   user: { _id: unknown; role: Role; desks: unknown[]; name: string },
@@ -52,7 +61,7 @@ export async function requireAuth(
       "name email role desks active archivedAt",
     );
     if (!user?.active || user.archivedAt) {
-      res.clearCookie("mbi_session", { path: "/api" });
+      clearSession(res);
       return res
         .status(401)
         .json({
@@ -68,7 +77,7 @@ export async function requireAuth(
     };
     next();
   } catch {
-    res.clearCookie("mbi_session", { path: "/api" });
+    clearSession(res);
     return res
       .status(401)
       .json({
@@ -86,24 +95,37 @@ export const allow =
       : next();
 export async function googleSignIn(idToken: string, res: Response) {
   const client = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
-  const ticket = await client.verifyIdToken({
-    idToken,
-    audience: process.env.GOOGLE_CLIENT_ID,
-  });
+  let ticket;
+  try {
+    ticket = await client.verifyIdToken({
+      idToken,
+      audience: process.env.GOOGLE_CLIENT_ID,
+    });
+  } catch {
+    throw Object.assign(
+      new Error("Google could not verify this sign-in. Please try again."),
+      { status: 401 },
+    );
+  }
   const p = ticket.getPayload();
   if (!p?.sub || !p.email || !p.email_verified)
-    throw new Error("Google identity is not verified.");
+    throw Object.assign(new Error("Google identity is not verified."), { status: 401 });
   const user = await User.findOne({
     email: p.email.toLowerCase(),
     active: true,
   });
-  if (!user) throw new Error("Your account is not approved for MBI Newsroom.");
+  if (!user)
+    throw Object.assign(
+      new Error("This Google account is not approved for MBI Newsroom. Ask an MIS administrator to add it first."),
+      { status: 403 },
+    );
   if (!user.googleSub) {
     user.googleSub = p.sub;
     await user.save();
   } else if (user.googleSub !== p.sub)
-    throw new Error(
-      "This Google identity does not match the approved staff account.",
+    throw Object.assign(
+      new Error("This Google identity does not match the approved staff account."),
+      { status: 403 },
     );
   issueSession(res, user);
   return user;

@@ -27,6 +27,7 @@ import {
 } from "./models.js";
 import {
   allow,
+  clearSession,
   googleSignIn,
   issueSession,
   requireAuth,
@@ -38,7 +39,11 @@ import { simulatedSubmission } from "./fixtures.js";
 export const app = express();
 const origins = (process.env.CORS_ORIGIN || "http://localhost:5173").split(",");
 app.use(
-  helmet({ crossOriginResourcePolicy: false }),
+  helmet({
+    crossOriginResourcePolicy: false,
+    // Google Identity Services opens a sign-in popup and requires postMessage access.
+    crossOriginOpenerPolicy: { policy: "same-origin-allow-popups" },
+  }),
   cors({ origin: origins, credentials: true }),
   express.json({
     limit: "2mb",
@@ -193,6 +198,8 @@ app.get(
 app.post(
   "/api/auth/google",
   ar(async (q: any, s: any) => {
+    // A failed account switch must never leave the preceding user's session active.
+    clearSession(s);
     const b = parse(z.object({ idToken: z.string().min(20) }), q.body, s);
     if (!b) return;
     const u = await googleSignIn(b.idToken, s);
@@ -216,7 +223,7 @@ app.post(
   }),
 );
 app.post("/api/auth/logout", (_q, s) => {
-  s.clearCookie("mbi_session", { path: "/api" }).status(204).end();
+  clearSession(s).status(204).end();
 });
 app.get("/api/auth/me", requireAuth, (q: StaffRequest, s) =>
   s.json({ user: q.staff }),
