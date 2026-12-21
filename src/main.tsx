@@ -160,7 +160,8 @@ const permittedMoves: Record<Role, Partial<Record<Stage, Stage[]>>> = {
     "Resubmitted / Under Review": ["Under Editing", "Editorially Approved", "Rejected"],
     "Editorially Approved": ["Assigned to Layout"],
     "Layout Submitted": ["Final Review"],
-    "Final Review": ["Revision Requested"],
+    "Final Review": ["Ready for Publication", "Revision Requested"],
+    "Ready for Publication": ["Published / Archived"],
   },
   layout: {
     "Assigned to Layout": ["Layout In Progress"],
@@ -1223,6 +1224,7 @@ function Layout({ u }: { u: Person }) {
     // Keep a stable DOM reference; React clears currentTarget after an await.
     const form = e.currentTarget;
     const f = new FormData(form);
+    const kind = String(f.get("kind") || "proof") as "proof" | "final";
     const file = f.get("file");
     if (!(file instanceof File) || !file.size) {
       setN("Choose a proof or final file to upload.");
@@ -1246,11 +1248,11 @@ function Layout({ u }: { u: Person }) {
           name: file.name,
           mimeType: file.type || "application/octet-stream",
           base64,
-          kind: f.get("kind"),
+          kind,
           note: f.get("note"),
         }),
       });
-      setN("Layout file uploaded to the controlled Drive folder.");
+      setN(kind === "final" ? "Final file submitted for editor or management review." : "Proof uploaded to the controlled Drive folder.");
       form.reset();
       load();
       api<Output[]>("/stories/" + s.id + "/layout-outputs").then(setO);
@@ -1338,8 +1340,8 @@ function Layout({ u }: { u: Person }) {
                     accept=".pdf,.docx,.zip,image/*"
                   />
                   <select name="kind">
-                    <option value="proof">Proof</option>
-                    <option value="final">Final publication file</option>
+                    <option value="proof">Proof — editor approval required</option>
+                    <option value="final">Final file — send to final review</option>
                   </select>
                   <textarea name="note" placeholder="Production note" />
                   <button disabled={uploading}>{uploading ? "Uploading to Drive…" : "Upload layout file"}</button>

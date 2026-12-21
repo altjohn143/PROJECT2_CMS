@@ -1060,14 +1060,15 @@ app.post(
       status: "submitted",
     });
     const previous = story.stage;
-    story.stage = "Layout Submitted";
+    const nextStage = b.kind === "final" ? "Final Review" : "Layout Submitted";
+    story.stage = nextStage;
     await story.save();
     await WorkflowEvent.create({
       story: story._id,
       previousStage: previous,
-      nextStage: "Layout Submitted",
+      nextStage,
       actor: q.staff!.id,
-      reason: `Layout ${b.kind} uploaded to controlled Drive`,
+      reason: b.kind === "final" ? "Final layout file submitted for publication review" : "Layout proof uploaded to controlled Drive",
       version: story.currentVersion,
     });
     if (story.editor && String(story.editor) !== q.staff!.id)
@@ -1125,14 +1126,15 @@ app.post(
       status: "submitted",
     });
     const previous = story.stage;
-    story.stage = "Layout Submitted";
+    const nextStage = b.kind === "final" ? "Final Review" : "Layout Submitted";
+    story.stage = nextStage;
     await story.save();
     await WorkflowEvent.create({
       story: story._id,
       previousStage: previous,
-      nextStage: "Layout Submitted",
+      nextStage,
       actor: q.staff!.id,
-      reason: `Layout ${b.kind} submitted`,
+      reason: b.kind === "final" ? "Final layout file submitted for publication review" : "Layout proof submitted",
       version: story.currentVersion,
     });
     s.status(201).json(output);
