@@ -1,6 +1,6 @@
 # MBI Modernized Newsroom CMS
 
-Phase 2 internal newsroom prototype. It persists to MongoDB Atlas through Mongoose and keeps Gmail/Drive entirely simulated.
+Internal newsroom CMS. It persists to MongoDB Atlas through Mongoose, supports controlled Gmail ingestion through Apps Script, and keeps Drive assets private.
 
 ## Architecture
 
@@ -34,13 +34,14 @@ For an approved real staff member, run `npm run provision:user -- staff@example.
 - Authenticated API, backend-enforced roles/workflow, persisted editing/versioning, search/filter/pagination API and notification records.
 - Architecture and policy seams for future persistence/integration.
 - Phase 4 editorial workspace: Tiptap formatting controls, automatic draft saves, word count, conflict-safe version saves, article metadata and assignee controls, revision history, threaded comment storage and mention notifications.
-- Server-authorized dnd-kit Kanban board, layout queue, versioned layout-output references, proof decisions, management activity CSV export, reporter allowlist management, Gmail sync status and retry-request audit records.
+- Server-authorized dnd-kit Kanban board, layout queue, direct controlled-Drive layout uploads, versioned layout-output references, proof decisions, management activity CSV export, reporter allowlist management, Gmail sync status and retry-request audit records.
+- Notification inbox with 30-second polling, unread badge, individual read state, and mark-all-read controls.
 - Reporter feedback is stored in an idempotent email outbox with the story reference ID. No reporter email is sent until the authorized Gmail/Apps Script delivery worker is completed.
 
 ## Mocked / pending
 
 - Production deployment and real Gmail/Drive automation require authorized service configuration. Use a company-owned inbox/folder in production; no address belongs in committed configuration.
-- Google Drive layout-file upload/download and Gmail outbox delivery remain pending because Phase 3's real Gmail/Drive synchronization is paused. The CMS stores controlled Drive file references and queues feedback without duplicating media or sending mail.
+- Reporter feedback is still queued in the email outbox until an authorized delivery worker is configured. The Gmail Apps Script and direct layout-upload bridge both require the owner-controlled setup in `apps-script/README.md`.
 
 ## Supervisor decisions needed
 

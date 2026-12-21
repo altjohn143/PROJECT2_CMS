@@ -107,6 +107,14 @@ type Output = {
   driveId: string;
   status: string;
 };
+type CmsNotification = {
+  _id: string;
+  type: string;
+  message: string;
+  readAt?: string;
+  createdAt: string;
+  story?: { publicId: string; headline: string };
+};
 type AttachmentPreview = {
   name: string;
   mimeType: string;
@@ -295,6 +303,41 @@ function NewsroomSkeleton({ kind = "page" }: { kind?: "page" | "board" | "login"
   if (kind === "board") return <div className="skeleton-page skeleton-board" aria-label="Loading workflow board"><div className="skeleton s-kicker" /><div className="skeleton s-heading" /><div className="skeleton-lanes">{Array.from({ length: 4 }).map((_, lane) => <section key={lane}><div className="skeleton s-line" /><div className="skeleton s-card" /><div className="skeleton s-card short-card" /></section>)}</div></div>;
   return <div className="skeleton-page" aria-label="Loading newsroom content"><div className="skeleton s-kicker" /><div className="skeleton s-heading" /><div className="skeleton-metrics">{Array.from({ length: 5 }).map((_, i) => <div className="skeleton s-metric" key={i} />)}</div><div className="skeleton s-wide" /><div className="skeleton s-wide short" /><div className="skeleton s-wide" /></div>;
 }
+function Notifications() {
+  const [items, setItems] = useState<CmsNotification[]>([]);
+  const [open, setOpen] = useState(false);
+  const load = () => api<CmsNotification[]>("/notifications").then(setItems).catch(() => undefined);
+  useEffect(() => {
+    load();
+    const timer = window.setInterval(load, 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const unread = items.filter((item) => !item.readAt);
+  const markRead = async (id: string) => {
+    await api(`/notifications/${id}/read`, { method: "PATCH" });
+    setItems((current) => current.map((item) => item._id === id ? { ...item, readAt: new Date().toISOString() } : item));
+  };
+  const markAllRead = async () => {
+    await api("/notifications/read-all", { method: "PATCH" });
+    setItems((current) => current.map((item) => ({ ...item, readAt: item.readAt || new Date().toISOString() })));
+  };
+  return <div className="notification-menu">
+    <button className="notification-trigger" type="button" onClick={() => setOpen((value) => !value)} aria-expanded={open} aria-label={`Notifications${unread.length ? `, ${unread.length} unread` : ""}`}>
+      <span aria-hidden="true">◉</span>
+      {unread.length > 0 && <b>{unread.length > 9 ? "9+" : unread.length}</b>}
+    </button>
+    {open && <section className="notification-panel" aria-label="Notifications">
+      <header><div><p>Inbox</p><h2>Notifications</h2></div>{unread.length > 0 && <button className="quiet" type="button" onClick={markAllRead}>Mark all read</button>}</header>
+      <div className="notification-list">
+        {!items.length && <p className="notification-empty">You are all caught up.</p>}
+        {items.map((item) => {
+          const content = <><strong>{item.message}</strong><small>{new Date(item.createdAt).toLocaleString()}</small></>;
+          return item.story ? <Link key={item._id} className={`notification-item${item.readAt ? "" : " unread"}`} to={`/stories/${item.story.publicId}`} onClick={() => { if (!item.readAt) void markRead(item._id); setOpen(false); }}>{content}</Link> : <button key={item._id} className={`notification-item${item.readAt ? "" : " unread"}`} type="button" onClick={() => void markRead(item._id)}>{content}</button>;
+        })}
+      </div>
+    </section>}
+  </div>;
+}
 function Shell() {
   const [u, setU] = useState<Person>();
   const [sessionChecked, setSessionChecked] = useState(false);
@@ -386,6 +429,7 @@ function Shell() {
           <span>MBI</span> Newsroom
         </Link>
         <div className="mail-topbar-title">Malaya Business Insights</div>
+        <Notifications />
         <button className="signout" onClick={() => setConfirmSignOut(true)}>
           Sign out
         </button>
@@ -1118,6 +1162,7 @@ function Layout({ u }: { u: Person }) {
     [s, setS] = useState<Story>(),
     [out, setO] = useState<Output[]>([]),
     [note, setN] = useState(""),
+    [uploading, setUploading] = useState(false),
     [loading, setLoading] = useState(true),
     [page, setPage] = useState(1),
     [meta, setMeta] = useState({ total: 0, pages: 0 });
@@ -1141,23 +1186,41 @@ function Layout({ u }: { u: Person }) {
     e.preventDefault();
     if (!s) return;
     const f = new FormData(e.currentTarget);
+    const file = f.get("file");
+    if (!(file instanceof File) || !file.size) {
+      setN("Choose a proof or final file to upload.");
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      setN("Layout files must be 8 MB or smaller.");
+      return;
+    }
     try {
-      await api("/stories/" + s.id + "/layout-outputs", {
+      setUploading(true);
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
+        reader.onerror = () => reject(new Error("The selected file could not be read."));
+        reader.readAsDataURL(file);
+      });
+      await api("/stories/" + s.id + "/layout-uploads", {
         method: "POST",
         body: JSON.stringify({
-          driveId: f.get("driveId"),
-          name: f.get("name"),
-          mimeType: f.get("mimeType"),
+          name: file.name,
+          mimeType: file.type || "application/octet-stream",
+          base64,
           kind: f.get("kind"),
           note: f.get("note"),
         }),
       });
-      setN("Layout reference submitted.");
+      setN("Layout file uploaded to the controlled Drive folder.");
       e.currentTarget.reset();
       load();
       api<Output[]>("/stories/" + s.id + "/layout-outputs").then(setO);
     } catch (x) {
       setN(x instanceof Error ? x.message : "Submission failed");
+    } finally {
+      setUploading(false);
     }
   };
   const decision = async (o: Output, approved: boolean) => {
@@ -1230,26 +1293,22 @@ function Layout({ u }: { u: Person }) {
               {u.role === "layout" && (
                 <form className="layout-form" onSubmit={submit}>
                   <h3>Submit proof or final file</h3>
-                  <input required name="name" placeholder="File name" />
                   <input
                     required
-                    name="driveId"
-                    placeholder="Controlled Drive file ID"
-                  />
-                  <input
-                    required
-                    name="mimeType"
-                    defaultValue="application/pdf"
+                    className="layout-file-input"
+                    name="file"
+                    type="file"
+                    accept=".pdf,.docx,.zip,image/*"
                   />
                   <select name="kind">
                     <option value="proof">Proof</option>
                     <option value="final">Final publication file</option>
                   </select>
                   <textarea name="note" placeholder="Production note" />
-                  <button>Submit layout reference</button>
+                  <button disabled={uploading}>{uploading ? "Uploading to Drive…" : "Upload layout file"}</button>
                   <p className="hint">
-                    Registers the controlled Drive file without duplicating
-                    media in MongoDB.
+                    PDF, DOCX, ZIP, or image · maximum 8 MB. The file is stored
+                    in the controlled Drive folder and is not made public.
                   </p>
                 </form>
               )}

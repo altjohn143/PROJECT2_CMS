@@ -46,7 +46,8 @@ app.use(
   }),
   cors({ origin: origins, credentials: true }),
   express.json({
-    limit: "2mb",
+    // Layout proof uploads are base64 encoded and limited again at the route.
+    limit: "12mb",
     verify: (q: any, _s, buf) => {
       q.rawBody = buf.toString("utf8");
     },
@@ -116,6 +117,39 @@ const validStaffSetup = async (role: string, deskIds: string[], s: any) => {
 const canRemoveAdminAccess = async (user: any) =>
   user.role !== "admin" || !user.active || Boolean(user.archivedAt) ||
   (await User.countDocuments({ role: "admin", active: true, archivedAt: { $exists: false }, _id: { $ne: user._id } })) > 0;
+const isSupportedLayoutMime = (mimeType: string) =>
+  mimeType === "application/pdf" ||
+  mimeType === "application/zip" ||
+  mimeType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
+  mimeType.startsWith("image/");
+const sendLayoutFileToDrive = async (payload: {
+  storyId: string;
+  name: string;
+  mimeType: string;
+  base64: string;
+}) => {
+  const endpoint = process.env.LAYOUT_UPLOAD_WEB_APP_URL;
+  const secret = process.env.LAYOUT_UPLOAD_SHARED_SECRET;
+  if (!endpoint || !secret)
+    throw Object.assign(
+      new Error("Layout uploads are not configured. Ask MIS to configure the Drive upload service."),
+      { status: 503 },
+    );
+  let response: Response;
+  try {
+    response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...payload, secret }),
+    });
+  } catch {
+    throw Object.assign(new Error("The controlled Drive upload service is unavailable."), { status: 503 });
+  }
+  const result = await response.json().catch(() => null);
+  if (!response.ok || !result?.ok || !result?.driveId)
+    throw Object.assign(new Error(result?.error || "The controlled Drive upload was rejected."), { status: 502 });
+  return result as { driveId: string; name: string; mimeType: string; bytes: number };
+};
 app.get("/api/health", (_q, s) =>
   s.json({
     ok: true,
@@ -790,6 +824,17 @@ app.get(
   ),
 );
 app.patch(
+  "/api/notifications/read-all",
+  requireAuth,
+  ar(async (q: StaffRequest, s: any) => {
+    await Notification.updateMany(
+      { recipient: q.staff!.id, readAt: { $exists: false } },
+      { $set: { readAt: new Date() } },
+    );
+    s.status(204).end();
+  }),
+);
+app.patch(
   "/api/notifications/:id/read",
   requireAuth,
   ar(async (q: StaffRequest, s: any) => {
@@ -938,6 +983,81 @@ app.post(
       status: row.status,
       storyReference: story.publicId,
     });
+  }),
+);
+app.post(
+  "/api/stories/:id/layout-uploads",
+  requireAuth,
+  allow("layout"),
+  ar(async (q: StaffRequest, s: any) => {
+    const b = parse(
+      z.object({
+        name: z.string().trim().min(1).max(255),
+        mimeType: z.string().trim().min(3).max(150),
+        base64: z.string().regex(/^[A-Za-z0-9+/]+={0,2}$/).max(11_200_000),
+        kind: z.enum(["proof", "final"]),
+        note: z.string().max(1000).optional(),
+      }),
+      q.body,
+      s,
+    );
+    if (!b) return;
+    const bytes = Buffer.from(b.base64, "base64");
+    if (!bytes.length || bytes.length > 8 * 1024 * 1024)
+      return s.status(400).json({ error: "Layout files must be 8 MB or smaller." });
+    if (!isSupportedLayoutMime(b.mimeType))
+      return s.status(400).json({ error: "Only PDF, DOCX, ZIP, and image layout files are supported." });
+    const story = await Story.findOne({ publicId: q.params.id });
+    if (!story) return s.status(404).json({ error: "Story not found." });
+    if (String(story.layoutArtist) !== q.staff!.id)
+      return s.status(403).json({ error: "This story is not assigned to you." });
+    if (!["Assigned to Layout", "Layout In Progress"].includes(story.stage))
+      return s.status(409).json({ error: "The story is not ready for a layout submission." });
+
+    const uploaded = await sendLayoutFileToDrive({
+      storyId: story.publicId,
+      name: b.name,
+      mimeType: b.mimeType,
+      base64: b.base64,
+    });
+    const last = await LayoutOutput.findOne({ story: story._id }).sort({ version: -1 });
+    const output = await LayoutOutput.create({
+      story: story._id,
+      creator: q.staff!.id,
+      driveId: uploaded.driveId,
+      name: uploaded.name || b.name,
+      mimeType: uploaded.mimeType || b.mimeType,
+      kind: b.kind,
+      note: b.note,
+      version: (last?.version || 0) + 1,
+      status: "submitted",
+    });
+    const previous = story.stage;
+    story.stage = "Layout Submitted";
+    await story.save();
+    await WorkflowEvent.create({
+      story: story._id,
+      previousStage: previous,
+      nextStage: "Layout Submitted",
+      actor: q.staff!.id,
+      reason: `Layout ${b.kind} uploaded to controlled Drive`,
+      version: story.currentVersion,
+    });
+    if (story.editor && String(story.editor) !== q.staff!.id)
+      await Notification.create({
+        recipient: story.editor,
+        type: "layout.submitted",
+        message: `A ${b.kind} was uploaded for ${story.publicId}.`,
+        story: story._id,
+      });
+    await ActivityLog.create({
+      actor: q.staff!.id,
+      action: "layout.uploaded",
+      targetType: "Story",
+      target: story._id,
+      safeMetadata: { outputId: String(output._id), kind: b.kind, bytes: uploaded.bytes },
+    });
+    s.status(201).json(output);
   }),
 );
 app.post(
