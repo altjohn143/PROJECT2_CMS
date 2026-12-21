@@ -471,6 +471,7 @@ app.get(
         { "reporter.name": { $regex: b.q, $options: "i" } },
       ];
     if (q.staff!.role === "layout") f.layoutArtist = q.staff!.id;
+    if (q.staff!.role === "editor") f.desk = { $in: q.staff!.desks };
     const [items, total] = await Promise.all([
       Story.find(f)
         .populate("desk", "name")
@@ -511,6 +512,11 @@ app.get(
       return s
         .status(403)
         .json({ error: "This story is not assigned to you." });
+    if (
+      q.staff!.role === "editor" &&
+      !q.staff!.desks.includes(String(x.desk?._id || x.desk))
+    )
+      return s.status(403).json({ error: "Not permitted for this desk." });
     const [comments, attachments, revisions, source] = await Promise.all([
       Comment.find({ story: x._id })
         .populate("author", "name")

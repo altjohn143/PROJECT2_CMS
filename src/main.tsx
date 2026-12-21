@@ -6,6 +6,7 @@ import {
   Navigate,
   Route,
   Routes,
+  useNavigate,
   useParams,
 } from "react-router-dom";
 import {
@@ -373,6 +374,15 @@ function Shell() {
   const [sessionChecked, setSessionChecked] = useState(false);
   const [sessionNotice, setSessionNotice] = useState("");
   const [confirmSignOut, setConfirmSignOut] = useState(false);
+  const navigate = useNavigate();
+  const clearWorkspace = () => {
+    setConfirmSignOut(false);
+    setU(undefined);
+    // A replacement navigation unmounts the previous user's route and prevents
+    // their deep-linked workspace page being handed to the next sign-in.
+    navigate("/", { replace: true });
+    window.scrollTo(0, 0);
+  };
   useEffect(() => {
     api<{
       user: {
@@ -386,7 +396,7 @@ function Shell() {
       .then((r) => setU({ ...r.user, initials: initials(r.user.name) }))
       .catch(() => undefined)
       .finally(() => setSessionChecked(true));
-    const signedOut = () => setU(undefined);
+    const signedOut = () => clearWorkspace();
     window.addEventListener("mbi:session-ended", signedOut);
     const refresh = window.setInterval(() => {
       api<{ user: { id: string; name: string; role: Role; desks: string[]; email: string } }>("/auth/me")
@@ -397,7 +407,7 @@ function Shell() {
       window.removeEventListener("mbi:session-ended", signedOut);
       window.clearInterval(refresh);
     };
-  }, []);
+  }, [navigate]);
   useEffect(() => {
     if (!u) return;
     const configured = Number(import.meta.env.VITE_IDLE_TIMEOUT_MINUTES || 30);
@@ -408,7 +418,7 @@ function Shell() {
         await api("/auth/logout", { method: "POST" });
       } finally {
         setSessionNotice(`You were signed out after ${Math.round(timeoutMs / 60_000)} minutes of inactivity.`);
-        setU(undefined);
+        clearWorkspace();
       }
     };
     const resetTimer = () => {
@@ -422,15 +432,14 @@ function Shell() {
       window.clearTimeout(timeout);
       activityEvents.forEach((event) => window.removeEventListener(event, resetTimer));
     };
-  }, [u?.id]);
+  }, [u?.id, navigate]);
   if (!sessionChecked) return <NewsroomSkeleton kind="login" />;
-  if (!u) return <Login done={(person) => { setSessionNotice(""); setU(person); }} sessionNotice={sessionNotice} />;
+  if (!u) return <Login done={(person) => { setSessionNotice(""); setU(person); navigate("/", { replace: true }); }} sessionNotice={sessionNotice} />;
   const out = async () => {
     try {
       await api("/auth/logout", { method: "POST" });
     } finally {
-      setConfirmSignOut(false);
-      setU(undefined);
+      clearWorkspace();
     }
   };
   const links =
@@ -480,7 +489,7 @@ function Shell() {
           {u.desks?.length ? <p className="mail-sidebar-note">Access is limited to your assigned editorial desks.</p> : null}
         </aside>
         <main className="workspace-main">
-          <Routes>
+          <Routes key={u.id}>
           <Route path="/" element={<Dashboard u={u} />} />
           <Route
             path="/submissions"
