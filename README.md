@@ -33,11 +33,14 @@ For an approved real staff member, run `npm run provision:user -- staff@example.
 - MongoDB models for users, desks, simulated submissions, stories, attachments, comments, immutable revisions, notifications, activity logs and workflow events.
 - Authenticated API, backend-enforced roles/workflow, persisted editing/versioning, search/filter/pagination API and notification records.
 - Architecture and policy seams for future persistence/integration.
+- Phase 4 editorial workspace: Tiptap formatting controls, automatic draft saves, word count, conflict-safe version saves, article metadata and assignee controls, revision history, threaded comment storage and mention notifications.
+- Server-authorized dnd-kit Kanban board, layout queue, versioned layout-output references, proof decisions, management activity CSV export, reporter allowlist management, Gmail sync status and retry-request audit records.
+- Reporter feedback is stored in an idempotent email outbox with the story reference ID. No reporter email is sent until the authorized Gmail/Apps Script delivery worker is completed.
 
 ## Mocked / pending
 
-- Rich Tiptap editor, drag-and-drop, layout uploads and production deployment.
-- The real integration must only be configured after explicit account authorization. Use a company-owned inbox/folder in production; no address belongs in committed configuration.
+- Production deployment and real Gmail/Drive automation require authorized service configuration. Use a company-owned inbox/folder in production; no address belongs in committed configuration.
+- Google Drive layout-file upload/download and Gmail outbox delivery remain pending because Phase 3's real Gmail/Drive synchronization is paused. The CMS stores controlled Drive file references and queues feedback without duplicating media or sending mail.
 
 ## Supervisor decisions needed
 
