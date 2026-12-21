@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import {
   BrowserRouter,
@@ -1084,12 +1085,41 @@ function Admin({ u }: { u: Person }) {
     e.currentTarget.reset();
     load();
   };
+  const dialog = React.useRef<HTMLDialogElement>(null);
+  const submitting = React.useRef(false);
+  const [action, setAction] = useState<"Archive" | "Delete">("Archive");
+  const [processing, setProcessing] = useState(false);
+  const [actionError, setActionError] = useState("");
+  const deleting = action === "Delete";
+
+  const ask = (next: typeof action) => {
+    if (blocked || submitting.current) return;
+    // Render the selected action before the browser announces the dialog.
+    flushSync(() => {
+      setAction(next);
+      setActionError("");
+    });
+    dialog.current?.showModal();
+  };
+
   const life = async (path: string, method: string) => {
-    if (blocked || !window.confirm("Continue with this account action?")) return;
-    await api(path, { method });
-    setN("Account action completed.");
-    setId("");
-    load();
+    if (blocked || submitting.current || !dialog.current?.open) return;
+    submitting.current = true;
+    setProcessing(true);
+    setActionError("");
+    try {
+      await api(path, { method });
+      dialog.current?.close();
+      setN("Account action completed.");
+      setId("");
+      load();
+    } catch (error) {
+      setActionError(error instanceof Error && error.message
+        ? error.message : "Unable to complete the action. Please try again.");
+    } finally {
+      submitting.current = false;
+      setProcessing(false);
+    }
   };
   return (
     <>
@@ -1155,13 +1185,55 @@ function Admin({ u }: { u: Person }) {
             </form>
           )}
           <div className="account-actions">
-            <button disabled={blocked} onClick={() => life("/users/" + id + "/archive", "POST")}>
+            <button disabled={blocked} onClick={() => ask("Archive")}>
               Archive
             </button>
-            <button disabled={blocked} onClick={() => life("/users/" + id, "DELETE")}>
+            <button disabled={blocked} onClick={() => ask("Delete")}>
               Delete
             </button>
           </div>
+          <dialog
+            ref={dialog}
+            className="staff-confirm"
+            data-action={action}
+            aria-labelledby="staff-confirm-title"
+            aria-describedby="staff-confirm-description"
+            onCancel={(event) => {
+              if (submitting.current) event.preventDefault();
+            }}
+          >
+            <h2 id="staff-confirm-title">{action} staff account?</h2>
+            <p id="staff-confirm-description">
+              {deleting ? (
+                <>Permanently delete the account for <strong>{person?.name}</strong>?
+                  This cannot be undone. Accounts with editorial history must be archived instead.</>
+              ) : (
+                <>Archiving <strong>{person?.name}</strong> disables their access to MBI Newsroom.
+                  Their account and editorial history will be kept.</>
+              )}
+            </p>
+            {actionError && <p role="alert">{actionError}</p>}
+            <div className="staff-confirm-buttons">
+              <button
+                type="button"
+                disabled={processing}
+                onClick={() => dialog.current?.close()}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={blocked || processing}
+                onClick={() => deleting
+                  ? life("/users/" + id, "DELETE")
+                  : life("/users/" + id + "/archive", "POST")}
+              >
+                <span role="status">
+                  {processing ? (deleting ? "Deleting…" : "Archiving…") : "Confirm " + action}
+                </span>
+              </button>
+            </div>
+          </dialog>
         </section>
         <section className="admin-card">
           <h2>Add staff account</h2>
