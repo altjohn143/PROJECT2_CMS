@@ -175,7 +175,13 @@ const text = (h: string) => {
   d.innerHTML = h;
   return d.textContent || "";
 };
-function Login({ done }: { done: (p: Person) => void }) {
+function Login({
+  done,
+  sessionNotice,
+}: {
+  done: (p: Person) => void;
+  sessionNotice?: string;
+}) {
   const id = import.meta.env.VITE_GOOGLE_CLIENT_ID;
   const [err, setErr] = useState("");
   useEffect(() => {
@@ -248,6 +254,7 @@ function Login({ done }: { done: (p: Person) => void }) {
           Sign in with the Google account your MIS administrator has approved.
         </p>
         <div id="google-login" />
+        {sessionNotice && <p className="notice">{sessionNotice}</p>}
         {err && <p className="notice">{err}</p>}
         <p className="login-help">
           Need access? Ask an MIS administrator to add your account and role.
@@ -273,6 +280,7 @@ function NewsroomSkeleton({ kind = "page" }: { kind?: "page" | "board" | "login"
 function Shell() {
   const [u, setU] = useState<Person>();
   const [sessionChecked, setSessionChecked] = useState(false);
+  const [sessionNotice, setSessionNotice] = useState("");
   useEffect(() => {
     api<{
       user: {
@@ -298,8 +306,33 @@ function Shell() {
       window.clearInterval(refresh);
     };
   }, []);
+  useEffect(() => {
+    if (!u) return;
+    const configured = Number(import.meta.env.VITE_IDLE_TIMEOUT_MINUTES || 30);
+    const timeoutMs = Math.max(1, Number.isFinite(configured) ? configured : 30) * 60_000;
+    let timeout: number;
+    const signOutForInactivity = async () => {
+      try {
+        await api("/auth/logout", { method: "POST" });
+      } finally {
+        setSessionNotice(`You were signed out after ${Math.round(timeoutMs / 60_000)} minutes of inactivity.`);
+        setU(undefined);
+      }
+    };
+    const resetTimer = () => {
+      window.clearTimeout(timeout);
+      timeout = window.setTimeout(signOutForInactivity, timeoutMs);
+    };
+    const activityEvents = ["pointerdown", "pointermove", "keydown", "scroll", "touchstart"];
+    activityEvents.forEach((event) => window.addEventListener(event, resetTimer, { passive: true }));
+    resetTimer();
+    return () => {
+      window.clearTimeout(timeout);
+      activityEvents.forEach((event) => window.removeEventListener(event, resetTimer));
+    };
+  }, [u?.id]);
   if (!sessionChecked) return <NewsroomSkeleton kind="login" />;
-  if (!u) return <Login done={setU} />;
+  if (!u) return <Login done={(person) => { setSessionNotice(""); setU(person); }} sessionNotice={sessionNotice} />;
   const out = async () => {
     if (!window.confirm("Sign out of MBI Newsroom?")) return;
     try {
@@ -326,29 +359,35 @@ function Shell() {
               ["Reports", "/reports"],
               ["MIS admin", "/admin"],
             ];
+  const workspaceLinks = [["Overview", "/"], ...links, ["Settings", "/settings"]];
   return (
     <div className={`role-shell role-${u.role}`}>
-      <header>
+      <header className="mail-topbar">
         <Link to="/" className="brand">
           <span>MBI</span> Newsroom
         </Link>
-        <nav>
-          <Link to="/">Overview</Link>
-          {links.map(([label, path]) => (
-            <Link key={path} to={path}>
-              {label}
-            </Link>
-          ))}
-          <Link to="/settings">Settings</Link>
-        </nav>
+        <div className="mail-topbar-title">Malaya Business Insights</div>
         <button className="signout" onClick={out}>
           Sign out
         </button>
         <span className="role-indicator">{roleName[u.role]}</span>
         <div className="avatar">{u.initials}</div>
       </header>
-      <main>
-        <Routes>
+      <div className="mail-app">
+        <aside className="mail-sidebar" aria-label="Newsroom navigation">
+          <p className="mail-sidebar-label">Workspace</p>
+          <nav>
+            {workspaceLinks.map(([label, path]) => (
+              <Link key={path} to={path}>
+                <span aria-hidden="true">{label === "Overview" ? "▦" : label === "Settings" ? "⚙" : "▤"}</span>
+                {label}
+              </Link>
+            ))}
+          </nav>
+          {u.desks?.length ? <p className="mail-sidebar-note">Access is limited to your assigned editorial desks.</p> : null}
+        </aside>
+        <main className="workspace-main">
+          <Routes>
           <Route path="/" element={<Dashboard u={u} />} />
           <Route
             path="/submissions"
@@ -380,10 +419,15 @@ function Shell() {
           />
           <Route path="/settings" element={<Settings u={u} />} />
           <Route path="*" element={<Navigate to="/" />} />
-        </Routes>
-      </main>
+          </Routes>
+        </main>
+      </div>
     </div>
   );
+}
+function Pagination({ page, pages, total, onPageChange }: { page: number; pages: number; total: number; onPageChange: (page: number) => void }) {
+  if (!total) return null;
+  return <nav className="pagination" aria-label="Results pages"><span>{total} item{total === 1 ? "" : "s"} · Page {page} of {Math.max(pages, 1)}</span><div><button disabled={page <= 1} onClick={() => onPageChange(page - 1)}>Previous</button><button disabled={page >= pages} onClick={() => onPageChange(page + 1)}>Next</button></div></nav>;
 }
 function Dashboard({ u }: { u: Person }) {
   const [d, setD] = useState<any>();
@@ -438,6 +482,16 @@ function Dashboard({ u }: { u: Person }) {
           </Link>
         </aside>
       </section>
+      <section className="latest-work">
+        <div className="sectionhead">
+          <h2>{u.role === "layout" ? "Latest layout work" : "Latest work"}</h2>
+          <Link to={u.role === "layout" ? "/layout" : "/submissions"}>View all</Link>
+        </div>
+        <div className="latest-work-list">
+          {(d.latestWork || []).map((story: Story) => <Link className="latest-work-row" to={`/stories/${story.id}`} key={story.id}><span className="latest-dot" aria-hidden="true" /><div><strong>{story.headline}</strong><small>{story.desk} · {story.reporter}</small></div><Status stage={story.stage} /><time>{date(story.dueDate)}</time></Link>)}
+          {!d.latestWork?.length && <p className="empty-state">No work is assigned to your current view yet.</p>}
+        </div>
+      </section>
     </>
   );
 }
@@ -445,14 +499,18 @@ function Submissions() {
   const [rows, setRows] = useState<Story[]>([]),
     [q, setQ] = useState(""),
     [stage, setStage] = useState(""),
-    [loading, setLoading] = useState(true);
-  const load = () =>
-    api<{ items: Story[] }>(
-      "/stories?limit=50" +
+    [loading, setLoading] = useState(true),
+    [page, setPage] = useState(1),
+    [meta, setMeta] = useState({ total: 0, pages: 0 });
+  const load = (nextPage = page) => {
+    setLoading(true);
+    return api<{ items: Story[]; total: number; page: number; pages: number }>(
+      "/stories?limit=15&page=" + nextPage +
         (q ? "&q=" + encodeURIComponent(q) : "") +
         (stage ? "&stage=" + encodeURIComponent(stage) : ""),
-    ).then((r) => setRows(r.items)).finally(() => setLoading(false));
-  useEffect(load, [stage]);
+    ).then((r) => { setRows(r.items); setPage(r.page); setMeta({ total: r.total, pages: r.pages }); }).finally(() => setLoading(false));
+  };
+  useEffect(() => { load(1); }, [stage]);
   if (loading) return <NewsroomSkeleton />;
   return (
     <>
@@ -466,7 +524,7 @@ function Submissions() {
             placeholder="Search"
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && load()}
+            onKeyDown={(e) => e.key === "Enter" && load(1)}
           />
           <select value={stage} onChange={(e) => setStage(e.target.value)}>
             <option value="">All stages</option>
@@ -497,6 +555,8 @@ function Submissions() {
           </Link>
         ))}
       </div>
+      {!rows.length && <p className="empty-state">No stories match this inbox view.</p>}
+      <Pagination {...meta} page={page} onPageChange={load} />
     </>
   );
 }
@@ -1035,13 +1095,19 @@ function Layout({ u }: { u: Person }) {
     [s, setS] = useState<Story>(),
     [out, setO] = useState<Output[]>([]),
     [note, setN] = useState(""),
-    [loading, setLoading] = useState(true);
-  const load = () =>
-    api<Story[]>("/layout/queue").then((x) => {
-      setRows(x);
-      if (!s && x[0]) setS(x[0]);
+    [loading, setLoading] = useState(true),
+    [page, setPage] = useState(1),
+    [meta, setMeta] = useState({ total: 0, pages: 0 });
+  const load = (nextPage = page) => {
+    setLoading(true);
+    return api<{ items: Story[]; total: number; page: number; pages: number }>(`/layout/queue?limit=15&page=${nextPage}`).then((result) => {
+      setRows(result.items);
+      setPage(result.page);
+      setMeta({ total: result.total, pages: result.pages });
+      setS((current) => result.items.find((item) => item.id === current?.id) || result.items[0]);
     }).finally(() => setLoading(false));
-  useEffect(load, []);
+  };
+  useEffect(() => { load(1); }, []);
   useEffect(() => {
     if (s)
       api<Output[]>("/stories/" + s.id + "/layout-outputs")
@@ -1168,18 +1234,24 @@ function Layout({ u }: { u: Person }) {
           )}
         </article>
       </section>
+      {!rows.length && <p className="empty-state">No approved stories are assigned to this layout queue.</p>}
+      <Pagination {...meta} page={page} onPageChange={load} />
     </>
   );
 }
 function Reports() {
   const [rows, setRows] = useState<any[]>([]),
     [q, setQ] = useState(""),
-    [loading, setLoading] = useState(true);
-  const load = () =>
-    api<{ items: any[] }>(
-      "/activity?limit=50" + (q ? "&q=" + encodeURIComponent(q) : ""),
-    ).then((x) => setRows(x.items)).finally(() => setLoading(false));
-  useEffect(load, []);
+    [loading, setLoading] = useState(true),
+    [page, setPage] = useState(1),
+    [meta, setMeta] = useState({ total: 0, pages: 0 });
+  const load = (nextPage = page) => {
+    setLoading(true);
+    return api<{ items: any[]; total: number; page: number; pages: number }>(
+      "/activity?limit=30&page=" + nextPage + (q ? "&q=" + encodeURIComponent(q) : ""),
+    ).then((result) => { setRows(result.items); setPage(result.page); setMeta({ total: result.total, pages: result.pages }); }).finally(() => setLoading(false));
+  };
+  useEffect(() => { load(1); }, []);
   if (loading) return <NewsroomSkeleton />;
   return (
     <>
@@ -1192,7 +1264,7 @@ function Reports() {
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && load()}
+            onKeyDown={(e) => e.key === "Enter" && load(1)}
             placeholder="Filter action"
           />
           <a className="export" href={apiBase + "/reports/activity.csv"}>
@@ -1216,6 +1288,8 @@ function Reports() {
           </div>
         ))}
       </div>
+      {!rows.length && <p className="empty-state">No activity matches this report view.</p>}
+      <Pagination {...meta} page={page} onPageChange={load} />
     </>
   );
 }

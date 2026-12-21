@@ -820,6 +820,15 @@ app.get(
   requireAuth,
   allow("layout", "editor", "management", "admin"),
   ar(async (q: StaffRequest, s: any) => {
+    const b = parse(
+      z.object({
+        page: z.coerce.number().int().min(1).default(1),
+        limit: z.coerce.number().int().min(1).max(50).default(15),
+      }),
+      q.query,
+      s,
+    );
+    if (!b) return;
     const filter: any = {
       stage: {
         $in: [
@@ -833,12 +842,16 @@ app.get(
       },
     };
     if (q.staff!.role === "layout") filter.layoutArtist = q.staff!.id;
-    const rows = await Story.find(filter)
-      .populate("desk editor layoutArtist", "name")
-      .sort({ dueDate: 1, updatedAt: -1 })
-      .limit(100);
-    s.json(
-      await Promise.all(
+    const [rows, total] = await Promise.all([
+      Story.find(filter)
+        .populate("desk editor layoutArtist", "name")
+        .sort({ dueDate: 1, updatedAt: -1 })
+        .skip((b.page - 1) * b.limit)
+        .limit(b.limit),
+      Story.countDocuments(filter),
+    ]);
+    s.json({
+      items: await Promise.all(
         rows.map(async (story) =>
           view({
             ...story.toObject(),
@@ -848,7 +861,10 @@ app.get(
           }),
         ),
       ),
-    );
+      total,
+      page: b.page,
+      pages: Math.ceil(total / b.limit),
+    });
   }),
 );
 app.post(
@@ -1043,7 +1059,7 @@ app.get(
         : q.staff!.role === "editor"
           ? { desk: { $in: q.staff!.desks } }
           : {};
-    const [total, approved, pending, layouts, overdue, byDesk] =
+    const [total, approved, pending, layouts, overdue, byDesk, latestStories] =
       await Promise.all([
         Story.countDocuments(base),
         Story.countDocuments({ ...base, stage: "Editorially Approved" }),
@@ -1082,6 +1098,10 @@ app.get(
             },
           },
         ]),
+        Story.find(base)
+          .populate("desk editor layoutArtist", "name")
+          .sort({ updatedAt: -1 })
+          .limit(8),
       ]);
     const desks = await EditorialDesk.find({
       _id: { $in: byDesk.map((x) => x._id) },
@@ -1099,6 +1119,16 @@ app.get(
         total: x.total,
         editing: x.editing,
       })),
+      latestWork: await Promise.all(
+        latestStories.map(async (story) =>
+          view({
+            ...story.toObject(),
+            attachmentCount: await Attachment.countDocuments({
+              story: story._id,
+            }),
+          }),
+        ),
+      ),
     });
   }),
 );
@@ -1126,7 +1156,12 @@ app.get(
         .limit(b.limit),
       ActivityLog.countDocuments(filter),
     ]);
-    s.json({ items, total, page: b.page });
+    s.json({
+      items,
+      total,
+      page: b.page,
+      pages: Math.ceil(total / b.limit),
+    });
   }),
 );
 app.get(
