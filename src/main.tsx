@@ -58,7 +58,10 @@ type Person = {
 type Story = {
   id: string;
   dbId: string;
+  kicker: string;
   headline: string;
+  deck: string;
+  byline: string;
   desk: string;
   deskId: string;
   reporter: string;
@@ -87,6 +90,12 @@ type Story = {
     mimeType?: string;
     kind?: string;
   }[];
+  sourceSubmission?: {
+    sender?: { name?: string; email?: string };
+    subject: string;
+    body: string;
+    receivedAt: string;
+  };
 };
 type Staff = { _id: string; name: string; role: Role; active: boolean };
 type Desk = { _id: string; name: string; slug: string };
@@ -148,6 +157,7 @@ const api = async <T,>(p: string, i?: RequestInit): Promise<T> => {
   });
   if (!r.ok) {
     const e = await r.json().catch(() => ({ error: "Request failed." }));
+    if (r.status === 401) window.dispatchEvent(new Event("mbi:session-ended"));
     throw new Error(e.error);
   }
   return r.status === 204 ? (undefined as T) : r.json();
@@ -204,15 +214,45 @@ function Login({ done }: { done: (p: Person) => void }) {
   }, [id]);
   return (
     <main className="login">
-      <div>
-        <Link className="brand" to="/">
-          <span>MBI</span> Newsroom
+      <section className="login-intro" aria-label="Malaya Business Insights">
+        <Link className="login-brand" to="/" aria-label="MBI Newsroom home">
+          <img src="/malaya-m-logo.jpg" alt="" />
+          <span>
+            <strong>MBI</strong>
+            <small>Malaya Business Insights</small>
+          </span>
         </Link>
-        <h1>Staff sign-in</h1>
-        <p>Use your approved Google account.</p>
+        <p className="login-eyebrow">Editorial operations workspace</p>
+        <h1>The story moves forward, together.</h1>
+        <p className="login-lede">
+          One calm newsroom for the people who shape every lead, edit every
+          line, and prepare every page for publication.
+        </p>
+        <div className="workflow-preview" aria-label="Editorial workflow">
+          <span>Submitted</span>
+          <i aria-hidden="true" />
+          <span>Edited</span>
+          <i aria-hidden="true" />
+          <span>Laid out</span>
+          <i aria-hidden="true" />
+          <span>Ready</span>
+        </div>
+        <p className="login-footnote">
+          Secure staff access for the Malaya Business Insights newsroom.
+        </p>
+      </section>
+      <section className="login-card" aria-labelledby="sign-in-heading">
+        <p className="card-eyebrow">Staff access</p>
+        <h2 id="sign-in-heading">Welcome back.</h2>
+        <p>
+          Sign in with the Google account your MIS administrator has approved.
+        </p>
         <div id="google-login" />
         {err && <p className="notice">{err}</p>}
-      </div>
+        <p className="login-help">
+          Need access? Ask an MIS administrator to add your account and role.
+        </p>
+      </section>
     </main>
   );
 }
@@ -225,8 +265,14 @@ function Status({ stage }: { stage: Stage }) {
     </span>
   );
 }
+function NewsroomSkeleton({ kind = "page" }: { kind?: "page" | "board" | "login" }) {
+  if (kind === "login") return <main className="skeleton-login" aria-label="Loading MBI Newsroom"><div className="skeleton s-logo" /><div className="skeleton s-kicker" /><div className="skeleton s-title" /><div className="skeleton s-title short" /><div className="skeleton s-copy" /><div className="skeleton s-copy short" /></main>;
+  if (kind === "board") return <div className="skeleton-page skeleton-board" aria-label="Loading workflow board"><div className="skeleton s-kicker" /><div className="skeleton s-heading" /><div className="skeleton-lanes">{Array.from({ length: 4 }).map((_, lane) => <section key={lane}><div className="skeleton s-line" /><div className="skeleton s-card" /><div className="skeleton s-card short-card" /></section>)}</div></div>;
+  return <div className="skeleton-page" aria-label="Loading newsroom content"><div className="skeleton s-kicker" /><div className="skeleton s-heading" /><div className="skeleton-metrics">{Array.from({ length: 5 }).map((_, i) => <div className="skeleton s-metric" key={i} />)}</div><div className="skeleton s-wide" /><div className="skeleton s-wide short" /><div className="skeleton s-wide" /></div>;
+}
 function Shell() {
   const [u, setU] = useState<Person>();
+  const [sessionChecked, setSessionChecked] = useState(false);
   useEffect(() => {
     api<{
       user: {
@@ -238,12 +284,29 @@ function Shell() {
       };
     }>("/auth/me")
       .then((r) => setU({ ...r.user, initials: initials(r.user.name) }))
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => setSessionChecked(true));
+    const signedOut = () => setU(undefined);
+    window.addEventListener("mbi:session-ended", signedOut);
+    const refresh = window.setInterval(() => {
+      api<{ user: { id: string; name: string; role: Role; desks: string[]; email: string } }>("/auth/me")
+        .then((r) => setU({ ...r.user, initials: initials(r.user.name) }))
+        .catch(() => undefined);
+    }, 60000);
+    return () => {
+      window.removeEventListener("mbi:session-ended", signedOut);
+      window.clearInterval(refresh);
+    };
   }, []);
+  if (!sessionChecked) return <NewsroomSkeleton kind="login" />;
   if (!u) return <Login done={setU} />;
   const out = async () => {
-    await api("/auth/logout", { method: "POST" });
-    setU(undefined);
+    if (!window.confirm("Sign out of MBI Newsroom?")) return;
+    try {
+      await api("/auth/logout", { method: "POST" });
+    } finally {
+      setU(undefined);
+    }
   };
   const links =
     u.role === "editor"
@@ -264,7 +327,7 @@ function Shell() {
               ["MIS admin", "/admin"],
             ];
   return (
-    <>
+    <div className={`role-shell role-${u.role}`}>
       <header>
         <Link to="/" className="brand">
           <span>MBI</span> Newsroom
@@ -281,6 +344,7 @@ function Shell() {
         <button className="signout" onClick={out}>
           Sign out
         </button>
+        <span className="role-indicator">{roleName[u.role]}</span>
         <div className="avatar">{u.initials}</div>
       </header>
       <main>
@@ -318,7 +382,7 @@ function Shell() {
           <Route path="*" element={<Navigate to="/" />} />
         </Routes>
       </main>
-    </>
+    </div>
   );
 }
 function Dashboard({ u }: { u: Person }) {
@@ -326,7 +390,7 @@ function Dashboard({ u }: { u: Person }) {
   useEffect(() => {
     api<any>("/dashboard").then(setD);
   }, []);
-  if (!d) return <div className="loading">Loading newsroom…</div>;
+  if (!d) return <NewsroomSkeleton />;
   return (
     <>
       <section className="mast">
@@ -380,14 +444,16 @@ function Dashboard({ u }: { u: Person }) {
 function Submissions() {
   const [rows, setRows] = useState<Story[]>([]),
     [q, setQ] = useState(""),
-    [stage, setStage] = useState("");
+    [stage, setStage] = useState(""),
+    [loading, setLoading] = useState(true);
   const load = () =>
     api<{ items: Story[] }>(
       "/stories?limit=50" +
         (q ? "&q=" + encodeURIComponent(q) : "") +
         (stage ? "&stage=" + encodeURIComponent(stage) : ""),
-    ).then((r) => setRows(r.items));
+    ).then((r) => setRows(r.items)).finally(() => setLoading(false));
   useEffect(load, [stage]);
+  if (loading) return <NewsroomSkeleton />;
   return (
     <>
       <section className="pagehead">
@@ -450,15 +516,31 @@ function Tools({ e }: { e: any }) {
           e.isActive("italic"),
         ],
         [
-          "Heading",
+          "Subhead",
           () => e.chain().focus().toggleHeading({ level: 2 }).run(),
           e.isActive("heading", { level: 2 }),
         ],
         [
-          "List",
+          "Section",
+          () => e.chain().focus().toggleHeading({ level: 3 }).run(),
+          e.isActive("heading", { level: 3 }),
+        ],
+        [
+          "Bullets",
           () => e.chain().focus().toggleBulletList().run(),
           e.isActive("bulletList"),
         ],
+        [
+          "Numbered",
+          () => e.chain().focus().toggleOrderedList().run(),
+          e.isActive("orderedList"),
+        ],
+        [
+          "Quote",
+          () => e.chain().focus().toggleBlockquote().run(),
+          e.isActive("blockquote"),
+        ],
+        ["Rule", () => e.chain().focus().setHorizontalRule().run(), false],
         ["Undo", () => e.chain().focus().undo().run(), false],
         ["Redo", () => e.chain().focus().redo().run(), false],
       ].map(([name, run, active]: any) => (
@@ -481,6 +563,7 @@ function StoryPage({ u }: { u: Person }) {
   const ed = useEditor({
     extensions: [StarterKit],
     content: "<p></p>",
+    editable: u.role === "editor",
     editorProps: { attributes: { class: "tiptap-content" } },
   });
   const load = () => {
@@ -502,7 +585,10 @@ function StoryPage({ u }: { u: Person }) {
       const next = await api<Story>("/stories/" + s.id, {
         method: "PATCH",
         body: JSON.stringify({
+          kicker: s.kicker,
           headline: s.headline,
+          deck: s.deck,
+          byline: s.byline,
           body: ed.getHTML(),
           summary: s.summary,
           category: s.category,
@@ -585,13 +671,37 @@ function StoryPage({ u }: { u: Person }) {
         <div>
           <Status stage={s.stage} />
           <input
+            aria-label="Kicker"
+            className="kicker-input"
+            disabled={u.role !== "editor"}
+            onChange={(e) => setS({ ...s, kicker: e.target.value })}
+            placeholder="Kicker / section label"
+            value={s.kicker}
+          />
+          <input
             className="headline-input"
             disabled={u.role !== "editor"}
             value={s.headline}
             onChange={(e) => setS({ ...s, headline: e.target.value })}
           />
+          <textarea
+            aria-label="Deck"
+            className="deck-input"
+            disabled={u.role !== "editor"}
+            onChange={(e) => setS({ ...s, deck: e.target.value })}
+            placeholder="Dropper / deck: a short standfirst for the story"
+            value={s.deck}
+          />
+          <input
+            aria-label="Byline"
+            className="byline-input"
+            disabled={u.role !== "editor"}
+            onChange={(e) => setS({ ...s, byline: e.target.value })}
+            placeholder="Byline"
+            value={s.byline}
+          />
           <p>
-            {s.desk} · submitted by {s.reporter}
+            {s.desk} · original submission from {s.reporter}
           </p>
         </div>
         <div className="story-actions">
@@ -613,7 +723,7 @@ function StoryPage({ u }: { u: Person }) {
       </section>
       <section className="story-workspace">
         <article>
-          <Tools e={ed} />
+          {u.role === "editor" && <Tools e={ed} />}
           <EditorContent editor={ed} />
           <div className="editor-foot">
             <span>
@@ -757,6 +867,17 @@ function StoryPage({ u }: { u: Person }) {
               </p>
             ))}
           </section>
+          {s.sourceSubmission && (
+            <details className="meta-panel source-email">
+              <summary>Original reporter email</summary>
+              <p>
+                <b>{s.sourceSubmission.sender?.name || "Reporter"}</b>
+                <small>{s.sourceSubmission.sender?.email}</small>
+              </p>
+              <p className="source-subject">{s.sourceSubmission.subject}</p>
+              <pre>{s.sourceSubmission.body}</pre>
+            </details>
+          )}
         </aside>
       </section>
       {preview && (
@@ -864,13 +985,15 @@ function Lane({ stage, rows }: { stage: Stage; rows: Story[] }) {
 }
 function Board({ u }: { u: Person }) {
   const [rows, setRows] = useState<Story[]>([]),
-    [note, setN] = useState("");
+    [note, setN] = useState(""),
+    [loading, setLoading] = useState(true);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
   );
   const load = () =>
-    api<{ items: Story[] }>("/stories?limit=50").then((x) => setRows(x.items));
+    api<{ items: Story[] }>("/stories?limit=50").then((x) => setRows(x.items)).finally(() => setLoading(false));
   useEffect(load, []);
+  if (loading) return <NewsroomSkeleton kind="board" />;
   const end = async (e: DragEndEvent) => {
     const s = rows.find((x) => x.id === e.active.id),
       to = String(e.over?.id || "") as Stage;
@@ -911,12 +1034,13 @@ function Layout({ u }: { u: Person }) {
   const [rows, setRows] = useState<Story[]>([]),
     [s, setS] = useState<Story>(),
     [out, setO] = useState<Output[]>([]),
-    [note, setN] = useState("");
+    [note, setN] = useState(""),
+    [loading, setLoading] = useState(true);
   const load = () =>
     api<Story[]>("/layout/queue").then((x) => {
       setRows(x);
       if (!s && x[0]) setS(x[0]);
-    });
+    }).finally(() => setLoading(false));
   useEffect(load, []);
   useEffect(() => {
     if (s)
@@ -955,6 +1079,7 @@ function Layout({ u }: { u: Person }) {
     setN(approved ? "Proof approved." : "Revision requested.");
     if (s) api<Output[]>("/stories/" + s.id + "/layout-outputs").then(setO);
   };
+  if (loading) return <NewsroomSkeleton />;
   return (
     <>
       <section className="pagehead">
@@ -1048,12 +1173,14 @@ function Layout({ u }: { u: Person }) {
 }
 function Reports() {
   const [rows, setRows] = useState<any[]>([]),
-    [q, setQ] = useState("");
+    [q, setQ] = useState(""),
+    [loading, setLoading] = useState(true);
   const load = () =>
     api<{ items: any[] }>(
       "/activity?limit=50" + (q ? "&q=" + encodeURIComponent(q) : ""),
-    ).then((x) => setRows(x.items));
+    ).then((x) => setRows(x.items)).finally(() => setLoading(false));
   useEffect(load, []);
+  if (loading) return <NewsroomSkeleton />;
   return (
     <>
       <section className="pagehead">
@@ -1096,55 +1223,38 @@ function Admin() {
   const [users, setU] = useState<any[]>([]),
     [desks, setD] = useState<Desk[]>([]),
     [id, setId] = useState(""),
-    [note, setN] = useState("");
+    [note, setN] = useState(""),
+    [loading, setLoading] = useState(true);
   const load = () => {
     api<any[]>("/people").then((x) => {
       setU(x);
       if (!id && x[0]) setId(x[0]._id);
     });
-    api<Desk[]>("/desks").then(setD);
+    api<Desk[]>("/desks").then(setD).finally(() => setLoading(false));
   };
   useEffect(load, []);
+  if (loading) return <NewsroomSkeleton />;
   const person = users.find((x) => x._id === id);
   const save = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!person) return;
     const f = new FormData(e.currentTarget);
-    await api("/users/" + id, {
-      method: "PATCH",
-      body: JSON.stringify({
-        name: f.get("name"),
-        email: f.get("email"),
-        role: f.get("role"),
-        active: f.get("active") === "on",
-        desks: f.getAll("desks"),
-      }),
-    });
-    setN("Account access saved. Desk assignments take effect immediately.");
-    load();
+    const name = String(f.get("name") || "").trim(), email = String(f.get("email") || "").trim(), role = String(f.get("role") || ""), access = f.getAll("desks");
+    if (name.length < 2 || !/^\S+@\S+\.\S+$/.test(email)) return setN("Enter a valid full name and Google email.");
+    if (["editor", "layout"].includes(role) && !access.length) return setN("Editors and layout artists must have at least one permitted desk.");
+    try { await api("/users/" + id, { method: "PATCH", body: JSON.stringify({ name, email, role, active: f.get("active") === "on", desks: access }) }); setN("Account access saved. Desk assignments take effect immediately."); load() } catch (error) { setN(error instanceof Error ? error.message : "Account access could not be saved.") }
   };
   const provision = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
-    await api("/users", {
-      method: "POST",
-      body: JSON.stringify({
-        name: f.get("name"),
-        email: f.get("email"),
-        role: f.get("role"),
-        desks: f.getAll("desks"),
-      }),
-    });
-    setN("Staff account provisioned.");
-    e.currentTarget.reset();
-    load();
+    const name = String(f.get("name") || "").trim(), email = String(f.get("email") || "").trim(), role = String(f.get("role") || ""), access = f.getAll("desks");
+    if (name.length < 2 || !/^\S+@\S+\.\S+$/.test(email)) return setN("Enter a valid full name and Google email.");
+    if (["editor", "layout"].includes(role) && !access.length) return setN("Editors and layout artists must have at least one permitted desk.");
+    try { await api("/users", { method: "POST", body: JSON.stringify({ name, email, role, desks: access }) }); setN("Staff account provisioned."); e.currentTarget.reset(); load() } catch (error) { setN(error instanceof Error ? error.message : "Account could not be provisioned.") }
   };
-  const life = async (path: string, method: string) => {
-    if (!id || !window.confirm("Continue with this account action?")) return;
-    await api(path, { method });
-    setN("Account action completed.");
-    setId("");
-    load();
+  const life = async (path: string, method: string, action: string) => {
+    if (!id || !window.confirm(`${action} this account? This may immediately remove its access.`)) return;
+    try { await api(path, { method }); setN("Account action completed."); setId(""); load() } catch (error) { setN(error instanceof Error ? error.message : "Account action could not be completed.") }
   };
   return (
     <>
@@ -1204,10 +1314,10 @@ function Admin() {
             </form>
           )}
           <div className="account-actions">
-            <button onClick={() => life("/users/" + id + "/archive", "POST")}>
+            <button onClick={() => life("/users/" + id + "/archive", "POST", "Archive")}>
               Archive
             </button>
-            <button onClick={() => life("/users/" + id, "DELETE")}>
+            <button onClick={() => life("/users/" + id, "DELETE", "Delete")}>
               Delete
             </button>
           </div>
