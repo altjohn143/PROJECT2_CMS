@@ -150,6 +150,35 @@ const boardStages: Stage[] = [
   "Ready for Publication",
   "Published / Archived",
 ];
+const permittedMoves: Record<Role, Partial<Record<Stage, Stage[]>>> = {
+  editor: {
+    "Received": ["Pending Desk Assignment"],
+    "Pending Desk Assignment": ["Desk Review"],
+    "Desk Review": ["Under Editing", "Revision Requested", "Rejected"],
+    "Under Editing": ["Revision Requested", "Editorially Approved"],
+    "Revision Requested": ["Resubmitted / Under Review"],
+    "Resubmitted / Under Review": ["Under Editing", "Editorially Approved", "Rejected"],
+    "Editorially Approved": ["Assigned to Layout"],
+    "Layout Submitted": ["Final Review"],
+    "Final Review": ["Revision Requested"],
+  },
+  layout: {
+    "Assigned to Layout": ["Layout In Progress"],
+    "Layout In Progress": ["Layout Submitted"],
+  },
+  management: {
+    "Layout Submitted": ["Final Review"],
+    "Final Review": ["Ready for Publication", "Revision Requested"],
+    "Ready for Publication": ["Published / Archived"],
+  },
+  admin: {
+    "Received": ["Pending Desk Assignment"],
+    "Pending Desk Assignment": ["Desk Review"],
+    "Desk Review": ["Rejected"],
+    "Revision Requested": ["Resubmitted / Under Review"],
+  },
+};
+const availableMoves = (role: Role, stage: Stage) => permittedMoves[role][stage] || [];
 const roleName: Record<Role, string> = {
   editor: "Editor",
   layout: "Layout artist",
@@ -840,8 +869,7 @@ function StoryPage({ u }: { u: Person }) {
             onChange={(e) => e.target.value && move(e.target.value as Stage)}
           >
             <option value="">Move story…</option>
-            {stages
-              .filter((x) => x !== s.stage)
+            {availableMoves(u.role, s.stage)
               .map((x) => (
                 <option key={x}>{x}</option>
               ))}
@@ -1125,6 +1153,10 @@ function Board({ u }: { u: Person }) {
     const s = rows.find((x) => x.id === e.active.id),
       to = String(e.over?.id || "") as Stage;
     if (!s || !to || s.stage === to) return;
+    if (!availableMoves(u.role, s.stage).includes(to)) {
+      setN(`Editors must follow the workflow: this story can move from ${s.stage} only to ${availableMoves(u.role, s.stage).join(" or ") || "no further stage"}.`);
+      return;
+    }
     try {
       const n = await api<Story>("/stories/" + s.id + "/transition", {
         method: "POST",
