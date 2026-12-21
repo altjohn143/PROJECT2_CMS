@@ -13,6 +13,7 @@
     "test": "vitest run",
     "test:ingestion": "tsx scripts/mock-ingestion.ts",
     "provision:user": "tsx scripts/provision-user.ts",
+    "cleanup:demo": "tsx scripts/cleanup-demo-data.ts",
     "start:api": "tsx server/index.ts"
   },
   "dependencies": {
