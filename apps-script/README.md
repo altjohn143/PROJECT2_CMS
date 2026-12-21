@@ -13,7 +13,7 @@ This project is intentionally **inactive by default**. It contains no inbox addr
 1. In the centralized Gmail account, create a Gmail label named `MBI_SUBMISSIONS` and a filter that applies it only to intended synthetic pilot messages.
 2. Create a standalone Apps Script project at script.google.com while signed into the authorized mailbox owner account. Copy `Code.gs` and `appsscript.json`.
 3. In **Project Settings → Script Properties**, set: `API_URL` (public HTTPS endpoint plus `/api/ingestion/gmail`), `INGESTION_SHARED_SECRET`, `SUBMISSION_LABEL=MBI_SUBMISSIONS`, `APPROVED_SENDERS` (comma-separated pilot senders), and `DRIVE_FOLDER_ID=CREATE_ONCE`. Optionally set `BATCH_SIZE=3` and `PROCESSED_LABEL=MBI_PROCESSED`.
-4. After confirming ownership and permissions, run `setupDriveFolder` once. Record its returned/generated folder ID in Script Properties. The script creates `MBI_CMS` and a subfolder per Gmail message ID. Do not change sharing to public.
+4. After confirming ownership and permissions, run `setupDriveFolder` once. Record its returned/generated folder ID in Script Properties. The script creates `MBI_CMS` and a readable subfolder per submission, for example `2026-12-21 15.02.29 — April Sarmiento — MBI-a1b2c3`. The short `MBI-` suffix prevents collisions when the same sender submits more than once at the same second. Do not change sharing to public.
 5. Run `syncSubmissions` manually with one labelled synthetic message. Google will request Gmail/Drive/external-request permissions; review and approve only if authorized.
 6. Inspect the CMS inbox and ingestion status. If correct, run `installFiveMinuteTrigger`. To immediately stop it, run `removeTriggers`.
 
