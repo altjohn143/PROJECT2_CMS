@@ -273,7 +273,7 @@ function Status({ stage }: { stage: Stage }) {
   );
 }
 function NewsroomSkeleton({ kind = "page" }: { kind?: "page" | "board" | "login" }) {
-  if (kind === "login") return <main className="skeleton-login" aria-label="Loading MBI Newsroom"><div className="skeleton s-logo" /><div className="skeleton s-kicker" /><div className="skeleton s-title" /><div className="skeleton s-title short" /><div className="skeleton s-copy" /><div className="skeleton s-copy short" /></main>;
+  if (kind === "login") return <main className="skeleton-login" aria-label="Loading MBI Newsroom"><div className="skeleton s-logo" /><div className="skeleton s-kicker" /><div className="skeleton s-title" /><div className="skeleton s-title short" /><div className="skeleton s-copy" /><div className="skeleton s-copy short" /><p>Opening your secure newsroom workspace…</p></main>;
   if (kind === "board") return <div className="skeleton-page skeleton-board" aria-label="Loading workflow board"><div className="skeleton s-kicker" /><div className="skeleton s-heading" /><div className="skeleton-lanes">{Array.from({ length: 4 }).map((_, lane) => <section key={lane}><div className="skeleton s-line" /><div className="skeleton s-card" /><div className="skeleton s-card short-card" /></section>)}</div></div>;
   return <div className="skeleton-page" aria-label="Loading newsroom content"><div className="skeleton s-kicker" /><div className="skeleton s-heading" /><div className="skeleton-metrics">{Array.from({ length: 5 }).map((_, i) => <div className="skeleton s-metric" key={i} />)}</div><div className="skeleton s-wide" /><div className="skeleton s-wide short" /><div className="skeleton s-wide" /></div>;
 }
@@ -281,6 +281,7 @@ function Shell() {
   const [u, setU] = useState<Person>();
   const [sessionChecked, setSessionChecked] = useState(false);
   const [sessionNotice, setSessionNotice] = useState("");
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
   useEffect(() => {
     api<{
       user: {
@@ -334,10 +335,10 @@ function Shell() {
   if (!sessionChecked) return <NewsroomSkeleton kind="login" />;
   if (!u) return <Login done={(person) => { setSessionNotice(""); setU(person); }} sessionNotice={sessionNotice} />;
   const out = async () => {
-    if (!window.confirm("Sign out of MBI Newsroom?")) return;
     try {
       await api("/auth/logout", { method: "POST" });
     } finally {
+      setConfirmSignOut(false);
       setU(undefined);
     }
   };
@@ -367,7 +368,7 @@ function Shell() {
           <span>MBI</span> Newsroom
         </Link>
         <div className="mail-topbar-title">Malaya Business Insights</div>
-        <button className="signout" onClick={out}>
+        <button className="signout" onClick={() => setConfirmSignOut(true)}>
           Sign out
         </button>
         <span className="role-indicator">{roleName[u.role]}</span>
@@ -422,12 +423,16 @@ function Shell() {
           </Routes>
         </main>
       </div>
+      {confirmSignOut && <ConfirmDialog title="Sign out of MBI Newsroom?" detail="You will need to sign in again to continue your newsroom work." confirmLabel="Sign out" onCancel={() => setConfirmSignOut(false)} onConfirm={out} />}
     </div>
   );
 }
 function Pagination({ page, pages, total, onPageChange }: { page: number; pages: number; total: number; onPageChange: (page: number) => void }) {
   if (!total) return null;
   return <nav className="pagination" aria-label="Results pages"><span>{total} item{total === 1 ? "" : "s"} · Page {page} of {Math.max(pages, 1)}</span><div><button disabled={page <= 1} onClick={() => onPageChange(page - 1)}>Previous</button><button disabled={page >= pages} onClick={() => onPageChange(page + 1)}>Next</button></div></nav>;
+}
+function ConfirmDialog({ title, detail, confirmLabel, danger = false, onCancel, onConfirm }: { title: string; detail: string; confirmLabel: string; danger?: boolean; onCancel: () => void; onConfirm: () => void | Promise<void> }) {
+  return <div className="confirm-backdrop" role="presentation" onMouseDown={onCancel}><section className="confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-detail" onMouseDown={(event) => event.stopPropagation()}><p className="confirm-kicker">Please confirm</p><h2 id="confirm-title">{title}</h2><p id="confirm-detail">{detail}</p><div className="confirm-actions"><button className="confirm-cancel" onClick={onCancel}>Keep working</button><button className={danger ? "confirm-danger" : "confirm-accept"} onClick={onConfirm}>{confirmLabel}</button></div></section></div>;
 }
 function Dashboard({ u }: { u: Person }) {
   const [d, setD] = useState<any>();
@@ -1298,7 +1303,8 @@ function Admin() {
     [desks, setD] = useState<Desk[]>([]),
     [id, setId] = useState(""),
     [note, setN] = useState(""),
-    [loading, setLoading] = useState(true);
+    [loading, setLoading] = useState(true),
+    [accountAction, setAccountAction] = useState<{ path: string; method: string; action: string }>();
   const load = () => {
     api<any[]>("/people").then((x) => {
       setU(x);
@@ -1326,9 +1332,9 @@ function Admin() {
     if (["editor", "layout"].includes(role) && !access.length) return setN("Editors and layout artists must have at least one permitted desk.");
     try { await api("/users", { method: "POST", body: JSON.stringify({ name, email, role, desks: access }) }); setN("Staff account provisioned."); e.currentTarget.reset(); load() } catch (error) { setN(error instanceof Error ? error.message : "Account could not be provisioned.") }
   };
-  const life = async (path: string, method: string, action: string) => {
-    if (!id || !window.confirm(`${action} this account? This may immediately remove its access.`)) return;
-    try { await api(path, { method }); setN("Account action completed."); setId(""); load() } catch (error) { setN(error instanceof Error ? error.message : "Account action could not be completed.") }
+  const life = async () => {
+    if (!accountAction) return;
+    try { await api(accountAction.path, { method: accountAction.method }); setN("Account action completed."); setId(""); load() } catch (error) { setN(error instanceof Error ? error.message : "Account action could not be completed.") } finally { setAccountAction(undefined); }
   };
   return (
     <>
@@ -1388,10 +1394,10 @@ function Admin() {
             </form>
           )}
           <div className="account-actions">
-            <button onClick={() => life("/users/" + id + "/archive", "POST", "Archive")}>
+            <button onClick={() => id && setAccountAction({ path: "/users/" + id + "/archive", method: "POST", action: "Archive" })}>
               Archive
             </button>
-            <button onClick={() => life("/users/" + id, "DELETE", "Delete")}>
+            <button onClick={() => id && setAccountAction({ path: "/users/" + id, method: "DELETE", action: "Delete" })}>
               Delete
             </button>
           </div>
@@ -1426,6 +1432,7 @@ function Admin() {
         </section>
         <IntegrationPanel />
       </div>
+      {accountAction && <ConfirmDialog title={`${accountAction.action} this staff account?`} detail="This may immediately remove the person's access to MBI Newsroom. You can archive an account instead of deleting its history." confirmLabel={accountAction.action} danger onCancel={() => setAccountAction(undefined)} onConfirm={life} />}
     </>
   );
 }
