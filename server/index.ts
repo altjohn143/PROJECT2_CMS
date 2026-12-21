@@ -275,6 +275,27 @@ app.get(
     ),
   ),
 );
+app.get(
+  "/api/assignees",
+  requireAuth,
+  allow("editor", "management", "admin"),
+  ar(async (q: StaffRequest, s: any) => {
+    const b = parse(z.object({ desk: z.string().min(1) }), q.query, s);
+    if (!b) return;
+    if (q.staff!.role === "editor" && !q.staff!.desks.includes(b.desk))
+      return s.status(403).json({ error: "Not permitted for this desk." });
+    s.json(
+      await User.find({
+        active: true,
+        archivedAt: { $exists: false },
+        role: { $in: ["editor", "layout"] },
+        desks: b.desk,
+      })
+        .select("name role desks active")
+        .sort({ name: 1 }),
+    );
+  }),
+);
 app.post(
   "/api/users",
   requireAuth,
@@ -638,6 +659,8 @@ app.patch(
     if (!x) return s.status(404).json({ error: "Story not found." });
     if (!q.staff!.desks.includes(String(x.desk)))
       return s.status(403).json({ error: "Not permitted for this desk." });
+    if (b.desk && !q.staff!.desks.includes(b.desk))
+      return s.status(403).json({ error: "You can only route stories to your permitted desks." });
     if (x.currentVersion !== b.expectedVersion)
       return s
         .status(409)
@@ -648,7 +671,7 @@ app.patch(
         });
     if (b.editor) {
       const u = await User.findById(b.editor);
-      if (!u?.active || u.role !== "editor")
+      if (!u?.active || u.role !== "editor" || !u.desks.map(String).includes(b.desk || String(x.desk)))
         return s
           .status(400)
           .json({
@@ -657,7 +680,7 @@ app.patch(
     }
     if (b.layoutArtist) {
       const u = await User.findById(b.layoutArtist);
-      if (!u?.active || u.role !== "layout")
+      if (!u?.active || u.role !== "layout" || !u.desks.map(String).includes(b.desk || String(x.desk)))
         return s
           .status(400)
           .json({
@@ -666,7 +689,8 @@ app.patch(
           });
     }
     Object.assign(x, {
-      editor: b.editor ?? x.editor,
+      // The first editor who makes a real change takes responsibility for the story.
+      editor: b.editor ?? x.editor ?? q.staff!.id,
       layoutArtist: b.layoutArtist ?? x.layoutArtist,
       desk: b.desk ?? x.desk,
       priority: b.priority ?? x.priority,
@@ -735,12 +759,15 @@ app.post(
     if (!b) return;
     const x = await Story.findOne({ publicId: q.params.id });
     if (!x) return s.status(404).json({ error: "Story not found." });
+    if (q.staff!.role === "editor" && !q.staff!.desks.includes(String(x.desk)))
+      return s.status(403).json({ error: "Not permitted for this desk." });
     if (!canTransition(q.staff!.role, x.stage as Stage, b.stage))
       return s
         .status(403)
         .json({ error: "That role cannot make this transition." });
     const prev = x.stage;
     x.stage = b.stage;
+    if (q.staff!.role === "editor" && !x.editor) x.editor = q.staff!.id as any;
     if (b.stage === "Rejected")
       x.rejectedReason = b.reason || "No reason given";
     await x.save();

@@ -727,14 +727,14 @@ function StoryPage({ u }: { u: Person }) {
       setS(x);
       if (ed && !ed.isFocused) ed.commands.setContent(x.body || "<p></p>");
     });
-    api<Staff[]>("/people")
+    api<Staff[]>("/assignees?desk=" + encodeURIComponent(s?.deskId || ""))
       .then(setP)
       .catch(() => undefined);
     api<Desk[]>("/desks")
       .then(setD)
       .catch(() => undefined);
   };
-  useEffect(load, [id, ed]);
+  useEffect(load, [id, ed, s?.deskId]);
   const save = async (auto = false) => {
     if (!s || !ed) return;
     try {
