@@ -1,3 +1,4 @@
+import { validateStaff, type StaffErrors } from "./staffValidation";
 import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -1433,6 +1434,9 @@ function Reports() {
   );
 }
 function Admin() {
+  const [staffErrors, setStaffErrors] = useState<StaffErrors | null>(null);
+  const [duplicateEmail, setDuplicateEmail] = useState("");
+  const [provisioning, setProvisioning] = useState(false);
   const [users, setU] = useState<any[]>([]),
     [desks, setD] = useState<Desk[]>([]),
     [id, setId] = useState(""),
@@ -1458,13 +1462,50 @@ function Admin() {
     if (["editor", "layout"].includes(role) && !access.length) return setN("Editors and layout artists must have at least one permitted desk.");
     try { await api("/users/" + id, { method: "PATCH", body: JSON.stringify({ name, email, role, active: f.get("active") === "on", desks: access }) }); setN("Account access saved. Desk assignments take effect immediately."); load() } catch (error) { setN(error instanceof Error ? error.message : "Account access could not be saved.") }
   };
+  const fieldProps = (key: keyof StaffErrors) => ({
+    "aria-invalid": Boolean(staffErrors?.[key]),
+    "aria-describedby": staffErrors?.[key] ? `staff-${key}-error` : undefined,
+  });
+  const fieldError = (key: keyof StaffErrors) => staffErrors?.[key] && (
+    <small role="alert" className="staff-error" id={`staff-${key}-error`}>
+      {staffErrors[key]}
+    </small>
+  );
+  const duplicateMessage = "A staff account already exists for this Google email.";
+  const revalidate = (e: React.FormEvent<HTMLFormElement>) => {
+    if (!staffErrors) return;
+    const { data, errors } = validateStaff(new FormData(e.currentTarget), desks);
+    if (duplicateEmail && data.email.toLowerCase() === duplicateEmail)
+      errors.email = duplicateMessage;
+    else setDuplicateEmail("");
+    setStaffErrors(errors);
+  };
   const provision = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    const name = String(f.get("name") || "").trim(), email = String(f.get("email") || "").trim(), role = String(f.get("role") || ""), access = f.getAll("desks");
-    if (name.length < 2 || !/^\S+@\S+\.\S+$/.test(email)) return setN("Enter a valid full name and Google email.");
-    if (["editor", "layout"].includes(role) && !access.length) return setN("Editors and layout artists must have at least one permitted desk.");
-    try { await api("/users", { method: "POST", body: JSON.stringify({ name, email, role, desks: access }) }); setN("Staff account provisioned."); e.currentTarget.reset(); load() } catch (error) { setN(error instanceof Error ? error.message : "Account could not be provisioned.") }
+    if (provisioning) return;
+    const form = e.currentTarget;
+    const { data, errors } = validateStaff(new FormData(form), desks);
+    setN("");
+    setStaffErrors(errors);
+    if (Object.keys(errors).length) return;
+    setProvisioning(true);
+    try {
+      await api("/users", { method: "POST", body: JSON.stringify(data) });
+      setN("Staff account provisioned.");
+      form.reset();
+      setStaffErrors(null);
+      setDuplicateEmail("");
+      load();
+    } catch (error) {
+      if (error instanceof Error && error.message === duplicateMessage) {
+        setDuplicateEmail(data.email.toLowerCase());
+        setStaffErrors({ email: duplicateMessage });
+      } else {
+        setN(error instanceof Error ? error.message : "Account could not be provisioned.");
+      }
+    } finally {
+      setProvisioning(false);
+    }
   };
   const life = async () => {
     if (!accountAction) return;
@@ -1538,21 +1579,28 @@ function Admin() {
         </section>
         <section className="admin-card">
           <h2>Add staff account</h2>
-          <form className="userform" onSubmit={provision}>
-            <input required name="name" placeholder="Full name" />
+          <form className="userform" noValidate onChange={revalidate} onSubmit={provision}>
+            <input required name="name" placeholder="Full name" aria-label="Full name"
+              disabled={provisioning} {...fieldProps("name")} />
+            {fieldError("name")}
             <input
               required
               name="email"
               type="email"
               placeholder="Google email"
+              aria-label="Google email"
+              disabled={provisioning}
+              {...fieldProps("email")}
             />
-            <select name="role">
+            {fieldError("email")}
+            <select required name="role" aria-label="Account role" disabled={provisioning} {...fieldProps("role")}>
               <option value="editor">Editor</option>
               <option value="layout">Layout artist</option>
               <option value="management">Management</option>
               <option value="admin">MIS administrator</option>
             </select>
-            <fieldset>
+            {fieldError("role")}
+            <fieldset disabled={provisioning} {...fieldProps("desks")}>
               <legend>Initial desk access</legend>
               {desks.map((d) => (
                 <label key={d._id}>
@@ -1561,7 +1609,8 @@ function Admin() {
                 </label>
               ))}
             </fieldset>
-            <button>Provision account</button>
+            {fieldError("desks")}
+            <button disabled={provisioning}>Provision account</button>
           </form>
         </section>
         <IntegrationPanel />
