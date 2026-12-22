@@ -11,10 +11,7 @@
   position: relative;
   overflow: hidden;
   color: #f8f5ef;
-  background:
-    radial-gradient(circle at 14% 14%, rgba(67, 124, 171, .34), transparent 31rem),
-    radial-gradient(circle at 79% 85%, rgba(232, 111, 22, .16), transparent 25rem),
-    #10263d;
+  background: #10263d url("/login-background.jpg") center / cover no-repeat;
 }
 
 .login:before,
