@@ -187,8 +187,11 @@ const roleName: Record<Role, string> = {
   management: "Management",
   admin: "MIS administrator",
 };
-const apiBase = (import.meta.env.VITE_API_URL || "/api").replace(/\/$/, "");
-const api = async <T,>(p: string, i?: RequestInit): Promise<T> => {
+// Keep the session cookie first-party through the Vercel rewrite.
+const apiBase = window.location.hostname.endsWith(".vercel.app")
+  ? "/api"
+  : (import.meta.env.VITE_API_URL || "/api").replace(/\/$/, "");
+const api = async <T,>(p: string, i?: RequestInit, endSessionOn401 = true): Promise<T> => {
   const r = await fetch(apiBase + p, {
     credentials: "include",
     headers: { "Content-Type": "application/json" },
@@ -196,7 +199,7 @@ const api = async <T,>(p: string, i?: RequestInit): Promise<T> => {
   });
   if (!r.ok) {
     const e = await r.json().catch(() => ({ error: "Request failed." }));
-    if (r.status === 401) window.dispatchEvent(new Event("mbi:session-ended"));
+    if (r.status === 401 && endSessionOn401) window.dispatchEvent(new Event("mbi:session-ended"));
     throw new Error(e.error);
   }
   return r.status === 204 ? (undefined as T) : r.json();
@@ -234,8 +237,14 @@ function Login({
         }>("/auth/google", {
           method: "POST",
           body: JSON.stringify({ idToken: credential }),
+        }, false);
+        const session = await api<{ user: Omit<Person, "initials"> }>("/auth/me", undefined, false).catch(() => {
+          throw new Error("Google sign-in succeeded, but the CMS could not verify your session. Please retry or contact MIS.");
         });
-        done({ ...r.user, initials: initials(r.user.name) });
+        if (session.user.id !== r.user.id) {
+          throw new Error("Your session changed. Please sign in again.");
+        }
+        done({ ...session.user, initials: initials(session.user.name) });
       } catch (e) {
         setErr(e instanceof Error ? e.message : "Sign-in failed");
       }
