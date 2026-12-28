@@ -742,6 +742,7 @@ function StoryPage({ u }: { u: Person }) {
     [feedback, setF] = useState(""),
     [preview, setPreview] = useState<AttachmentPreview>();
   const [noticeError, setNoticeError] = useState(false);
+  const [manualSaving, setManualSaving] = useState(false);
   const savingRef = React.useRef(false);
   const showNotice = (message: string, isError = false) => { setNoticeError(isError); setN(message); };
   useEffect(() => {
@@ -778,6 +779,7 @@ function StoryPage({ u }: { u: Person }) {
       return;
     }
     savingRef.current = true;
+    if (!auto) { setManualSaving(true); setN(""); }
     const savedBody = ed.getHTML();
     try {
       const next = await api<Story>("/stories/" + s.id, {
@@ -806,6 +808,7 @@ function StoryPage({ u }: { u: Person }) {
       showNotice(e instanceof Error ? e.message : "Save failed", true);
     } finally {
       savingRef.current = false;
+      if (!auto) setManualSaving(false);
     }
   };
   useEffect(() => {
@@ -867,6 +870,7 @@ function StoryPage({ u }: { u: Person }) {
         <Link to="/submissions">Submissions</Link> / {s.id}
       </div>
       <FloatingNotice message={note} error={noticeError} dismiss={() => setN("")} />
+      {manualSaving && createPortal(<div className="story-toast story-toast-pending" role="status">Saving version…</div>, document.body)}
       <section className="storytop">
         <div>
           <Status stage={s.stage} />
@@ -906,7 +910,7 @@ function StoryPage({ u }: { u: Person }) {
         </div>
         <div className="story-actions">
           {u.role === "editor" && (
-            <button onClick={() => save()}>Save version</button>
+            <button disabled={manualSaving} onClick={() => save()}>{manualSaving ? "Saving…" : "Save version"}</button>
           )}
           <select
             value=""
