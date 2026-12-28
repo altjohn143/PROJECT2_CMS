@@ -446,7 +446,7 @@ function Shell() {
               ["Reports", "/reports"],
               ["MIS admin", "/admin"],
             ];
-  const workspaceLinks = [["Overview", "/"], ...links, ["Settings", "/settings"]];
+  const workspaceLinks = [["Overview", "/"], ...links, ["Published / Archived", "/published"], ["Settings", "/settings"]];
   return (
     <div className={`role-shell role-${u.role}`}>
       <header className="mail-topbar">
@@ -484,6 +484,7 @@ function Shell() {
             }
           />
           <Route path="/stories/:id" element={<StoryPage u={u} />} />
+          <Route path="/published" element={<Submissions key="published" archived />} />
           <Route
             path="/board"
             element={
@@ -587,7 +588,7 @@ function Dashboard({ u }: { u: Person }) {
     </>
   );
 }
-function Submissions() {
+function Submissions({ archived = false }: { archived?: boolean }) {
   const [rows, setRows] = useState<Story[]>([]),
     [q, setQ] = useState(""),
     [stage, setStage] = useState(""),
@@ -599,7 +600,7 @@ function Submissions() {
     return api<{ items: Story[]; total: number; page: number; pages: number }>(
       "/stories?limit=15&page=" + nextPage +
         (q ? "&q=" + encodeURIComponent(q) : "") +
-        (stage ? "&stage=" + encodeURIComponent(stage) : ""),
+        (archived ? "&stage=" + encodeURIComponent("Published / Archived") : stage ? "&stage=" + encodeURIComponent(stage) : "&excludePublished=true"),
     ).then((r) => { setRows(r.items); setPage(r.page); setMeta({ total: r.total, pages: r.pages }); }).finally(() => setLoading(false));
   };
   useEffect(() => { load(1); }, [stage]);
@@ -608,8 +609,8 @@ function Submissions() {
     <>
       <section className="pagehead">
         <div>
-          <p>Submission desk</p>
-          <h1>Incoming stories</h1>
+          <p>{archived ? "Completed stories" : "Submission desk"}</p>
+          <h1>{archived ? "Published / Archived" : "Incoming stories"}</h1>
         </div>
         <div className="filterbar">
           <input
@@ -618,12 +619,12 @@ function Submissions() {
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && load(1)}
           />
-          <select value={stage} onChange={(e) => setStage(e.target.value)}>
+          {!archived && <select value={stage} onChange={(e) => setStage(e.target.value)}>
             <option value="">All stages</option>
-            {stages.map((x) => (
+            {stages.filter((x) => x !== "Published / Archived").map((x) => (
               <option key={x}>{x}</option>
             ))}
-          </select>
+          </select>}
         </div>
       </section>
       <div className="table">

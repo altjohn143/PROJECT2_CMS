@@ -455,6 +455,7 @@ app.get(
       z.object({
         q: z.string().max(120).optional(),
         stage: z.enum(stages).optional(),
+        excludePublished: z.enum(["true", "false"]).optional(),
         desk: z.string().optional(),
         page: z.coerce.number().int().min(1).default(1),
         limit: z.coerce.number().int().min(1).max(50).default(15),
@@ -465,6 +466,7 @@ app.get(
     if (!b) return;
     const f: any = {};
     if (b.stage) f.stage = b.stage;
+    else if (b.excludePublished === "true") f.stage = { $ne: "Published / Archived" };
     if (b.desk) f.desk = b.desk;
     if (b.q)
       f.$or = [
