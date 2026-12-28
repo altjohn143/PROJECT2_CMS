@@ -878,7 +878,9 @@ function StoryPage({ u }: { u: Person }) {
       <section className="storytop">
         <div>
           <Status stage={s.stage} />
+          <label className="story-field-label" htmlFor="story-kicker">Kicker / section label</label>
           <input
+            id="story-kicker"
             aria-label="Kicker"
             className="kicker-input"
             disabled={u.role !== "editor"}
@@ -892,7 +894,9 @@ function StoryPage({ u }: { u: Person }) {
             value={s.headline}
             onChange={(e) => setS({ ...s, headline: e.target.value })}
           />
+          <label className="story-field-label" htmlFor="story-deck">Dropper / deck</label>
           <textarea
+            id="story-deck"
             aria-label="Deck"
             className="deck-input"
             disabled={u.role !== "editor"}
