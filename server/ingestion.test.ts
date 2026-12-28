@@ -1,6 +1,13 @@
 import crypto from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { validSignature } from './ingestion.js'
+import { extractSuggestedTags, validSignature } from './ingestion.js'
+
+describe('reporter suggested tags', () => {
+  it('extracts only a leading tag line and retains the story', () => expect(extractSuggestedTags('Suggested tags: For printing, Business, business\r\n\r\nThe story.')).toEqual({labels:['For printing','Business'],body:'The story.'}))
+  it('does not remove normal text or empty and invalid tag lines', () => {
+    for(const body of ['Story\nSuggested tags: News','Suggested tags: \nStory',`Suggested tags: ${'x'.repeat(41)}\nStory`]) expect(extractSuggestedTags(body)).toEqual({body,labels:[]})
+  })
+})
 
 describe('ingestion request signing', () => {
   it('rejects missing and invalid signatures', () => {

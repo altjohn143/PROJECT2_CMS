@@ -22,6 +22,7 @@ import {
 } from "@dnd-kit/core";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
+import { Node as TiptapNode, mergeAttributes } from "@tiptap/core";
 import "./styles.css";
 import "./mailroom-fix.css";
 import "./login.css";
@@ -682,6 +683,12 @@ function Submissions() {
     </>
   );
 }
+const NewspaperPage = TiptapNode.create({
+  name: "newspaperPage", group: "block", atom: true,
+  addAttributes() { return { page: { default: "A1", parseHTML: (element) => element.getAttribute("data-page"), renderHTML: (attributes) => ({ "data-page": attributes.page }) } }; },
+  parseHTML() { return [{ tag: "div[data-newspaper-page]" }]; },
+  renderHTML({ HTMLAttributes }) { return ["div", mergeAttributes(HTMLAttributes, { "data-newspaper-page": "", class: "newspaper-page-marker", contenteditable: "false" }), `Newspaper page: ${HTMLAttributes["data-page"]}`]; },
+});
 function Tools({ e }: { e: any }) {
   if (!e) return null;
   return (
@@ -756,7 +763,7 @@ function StoryPage({ u }: { u: Person }) {
     return () => window.clearTimeout(timer);
   }, [note, noticeError]);
   const ed = useEditor({
-    extensions: [StarterKit],
+    extensions: [StarterKit, NewspaperPage],
     content: "<p></p>",
     editable: u.role === "editor",
     editorProps: { attributes: { class: "tiptap-content" } },
@@ -935,7 +942,8 @@ function StoryPage({ u }: { u: Person }) {
       </section>
       <section className="story-workspace">
         <article>
-          {u.role === "editor" && <Tools e={ed} />}
+          {u.role === "editor" && <><Tools e={ed} /><div className="page-marker-tools"><label htmlFor="newspaper-page">Newspaper page</label><input id="newspaper-page" placeholder="e.g. A1 or A3" maxLength={10} /><button type="button" onClick={() => { const input = document.getElementById("newspaper-page") as HTMLInputElement; const page = input.value.trim().toUpperCase(); if (!/^[A-Z]{1,3}[0-9]{1,3}$/.test(page)) { showNotice("Enter a page such as A1 or A3.", true); return; } ed?.chain().focus().insertContent({ type: "newspaperPage", attrs: { page } }).run(); input.value = ""; }}>Insert page marker</button><small>Place the cursor where this newspaper page begins, then save the story.</small></div></>}
+          {u.role === "editor" && <div className="page-marker-guide"><strong>How to assign newspaper pages</strong><ol><li>Click in the story where the page begins. For the first page, click before the first paragraph.</li><li>Enter a page such as A1 above, then select <b>Insert page marker</b>.</li><li>For a continuation, click where it begins and insert another marker, such as A3.</li><li>Select <b>Save version</b>. The layout artist can then copy each marked section.</li></ol><small>These markers are instructions for the layout team; they do not automatically determine how much text fits on a newspaper page.</small></div>}
           <EditorContent editor={ed} />
           <div className="editor-foot">
             <span>
@@ -1262,6 +1270,28 @@ function Layout({ u }: { u: Person }) {
       setNoticeError(false); setN("Edited story copied with available formatting.");
     } catch (error) { setNoticeError(true); setN(error instanceof Error ? error.message : "Could not copy the story."); }
   };
+  const newspaperSections = (() => {
+    if (!s) return [] as { page: string; html: string }[];
+    const container = document.createElement("div");
+    container.innerHTML = s.body || "";
+    const sections: { page: string; html: string }[] = [];
+    let current = { page: "Unassigned beginning", html: "" };
+    for (const node of Array.from(container.childNodes)) {
+      if (node instanceof HTMLElement && node.hasAttribute("data-newspaper-page")) {
+        if (current.html.trim()) sections.push(current);
+        current = { page: node.getAttribute("data-page") || "Unassigned", html: "" };
+      } else current.html += node instanceof Element ? node.outerHTML : node.textContent || "";
+    }
+    if (current.html.trim()) sections.push(current);
+    return sections;
+  })();
+  const copySection = async (html: string) => {
+    try {
+      if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") throw new Error("Rich-text copy is not supported in this browser.");
+      await navigator.clipboard.write([new ClipboardItem({ "text/html": new Blob([html], { type: "text/html" }), "text/plain": new Blob([text(html)], { type: "text/plain" }) })]);
+      setNoticeError(false); setN("Page section copied.");
+    } catch (error) { setNoticeError(true); setN(error instanceof Error ? error.message : "Could not copy this page."); }
+  };
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!s) return;
@@ -1346,6 +1376,9 @@ function Layout({ u }: { u: Person }) {
               <h2>{s.headline}</h2>
               <button type="button" className="button-link" onClick={copyStory}>Copy all edited story</button>
               <p className="hint">Copies the edited story and available formatting. Original email fonts and sizes are not stored.</p>
+              <h3>Newspaper page assignments</h3>
+              <p className="hint">Select <b>Copy section</b> beside a page, then paste its text into your layout. Text before the first marker appears as “Unassigned beginning.” Markers are editorial instructions; final fit depends on the newspaper layout.</p>
+              {newspaperSections.map((section, index) => <div className="newspaper-section" key={`${section.page}-${index}`}><strong>{section.page}</strong><button type="button" onClick={() => copySection(section.html)}>Copy section</button></div>)}
               {(s.labels || []).map((tag) => <span className="status" key={tag}>{tag}</span>)}
               <p>{s.summary || text(s.body).slice(0, 250)}</p>
               <Link to={"/stories/" + s.id}>Open editorial package</Link>
