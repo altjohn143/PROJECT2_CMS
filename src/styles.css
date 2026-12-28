@@ -40,3 +40,78 @@ main.skeleton-login{max-width:none!important;margin:0!important;padding:clamp(35
   color: #b42318;
   font-size: 13px;
 }
+
+.account-heading strong {
+  color: var(--role-accent);
+  font-size: 12px;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+}
+.account-heading h1 {
+  margin: 6px 0;
+  font: 600 clamp(32px, 4vw, 42px)/1.12 Newsreader, serif;
+  letter-spacing: -.03em;
+  color: #16382f;
+}
+.account-heading p {
+  margin: 0;
+  color: #536673;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.account-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  max-width: 1320px;
+  margin: 24px 0;
+}
+.account-summary > div {
+  position: relative;
+  display: grid;
+  align-content: space-between;
+  gap: 10px;
+  padding: 20px;
+  border: 1px solid #e0e7eb;
+  border-radius: 14px;
+  background: white;
+  box-shadow: 0 1px 3px rgba(30,50,65,.07);
+}
+.account-summary dt {
+  color: #506471;
+  font-size: 13px;
+  font-weight: 600;
+}
+.account-summary svg {
+  position: absolute;
+  bottom: 18px;
+  right: 18px;
+  width: 38px;
+  height: 38px;
+  padding: 8px;
+  box-sizing: border-box;
+  border-radius: 12px;
+  color: var(--role-accent);
+  background: var(--role-tint);
+}
+.account-summary dd {
+  margin: 0;
+  color: #16382f;
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 36px;
+  font-variant-numeric: tabular-nums;
+}
+.account-summary .skeleton {
+  display: block;
+  width: 3ch;
+  height: 36px;
+  border-radius: 6px;
+}
+.account-summary ~ .admin-table-card .admin-table-heading { margin-bottom: 16px; }
+@media (max-width: 1120px) {
+  .account-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 480px) {
+  .account-summary { grid-template-columns: 1fr; gap: 12px; margin: 18px 0; }
+}
