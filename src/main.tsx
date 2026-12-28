@@ -70,6 +70,7 @@ type Story = {
   reporter: string;
   stage: Stage;
   priority: "High" | "Normal" | "Low";
+  labels: string[];
   category: string;
   dueDate?: string;
   body: string;
@@ -801,7 +802,7 @@ function StoryPage({ u }: { u: Person }) {
           editor: s.editorId || undefined,
           layoutArtist: s.layoutArtistId || undefined,
           desk: s.deskId,
-          labels: [],
+          labels: s.labels || [],
           expectedVersion: s.versions,
           changeNote: auto ? "Autosaved editorial draft" : "Editorial update",
         }),
@@ -990,28 +991,7 @@ function StoryPage({ u }: { u: Person }) {
                 }
               />
             </label>
-            <label>
-              Desk
-              <select
-                disabled={u.role !== "editor"}
-                value={s.deskId}
-                onChange={(e) =>
-                  setS({
-                    ...s,
-                    deskId: e.target.value,
-                    desk:
-                      desks.find((d) => d._id === e.target.value)?.name ||
-                      s.desk,
-                  })
-                }
-              >
-                {desks.map((d) => (
-                  <option key={d._id} value={d._id}>
-                    {d.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <div className="story-tags"><strong>Tags</strong><div>{(s.labels || []).map((tag) => <span className="status" key={tag}>{tag}{u.role === "editor" && <button type="button" aria-label={`Remove ${tag}`} onClick={() => setS({ ...s, labels: s.labels.filter((item) => item !== tag) })}> ×</button>}</span>)}</div>{u.role === "editor" && <input aria-label="Add a tag" placeholder="Type a tag and press Enter" maxLength={40} onKeyDown={(event) => { if (event.key !== "Enter") return; event.preventDefault(); const value = event.currentTarget.value.trim(); if (value && (s.labels || []).length < 12 && !(s.labels || []).some((tag) => tag.toLowerCase() === value.toLowerCase())) setS({ ...s, labels: [...(s.labels || []), value] }); event.currentTarget.value = ""; }} />}<small>Examples: For printing, Online, Urgent. Save your changes.</small></div>
             <label>
               Editor
               <select
@@ -1271,6 +1251,17 @@ function Layout({ u }: { u: Person }) {
         .then(setO)
         .catch(() => setO([]));
   }, [s?.id]);
+  const copyStory = async () => {
+    if (!s) return;
+    const escape = (value: string) => value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] || char);
+    const html = [s.kicker && `<p>${escape(s.kicker)}</p>`, `<h1>${escape(s.headline)}</h1>`, s.deck && `<p>${escape(s.deck)}</p>`, s.byline && `<p>${escape(s.byline)}</p>`, s.body].filter(Boolean).join("");
+    const plain = [s.kicker, s.headline, s.deck, s.byline, text(s.body)].filter(Boolean).join("\n\n");
+    try {
+      if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") throw new Error("Rich-text copy is not supported in this browser.");
+      await navigator.clipboard.write([new ClipboardItem({ "text/html": new Blob([html], { type: "text/html" }), "text/plain": new Blob([plain], { type: "text/plain" }) })]);
+      setNoticeError(false); setN("Edited story copied with available formatting.");
+    } catch (error) { setNoticeError(true); setN(error instanceof Error ? error.message : "Could not copy the story."); }
+  };
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!s) return;
@@ -1353,6 +1344,9 @@ function Layout({ u }: { u: Person }) {
             <>
               <Status stage={s.stage} />
               <h2>{s.headline}</h2>
+              <button type="button" className="button-link" onClick={copyStory}>Copy all edited story</button>
+              <p className="hint">Copies the edited story and available formatting. Original email fonts and sizes are not stored.</p>
+              {(s.labels || []).map((tag) => <span className="status" key={tag}>{tag}</span>)}
               <p>{s.summary || text(s.body).slice(0, 250)}</p>
               <Link to={"/stories/" + s.id}>Open editorial package</Link>
               <h3>Layout versions</h3>
