@@ -204,6 +204,7 @@ const api = async <T,>(p: string, i?: RequestInit, endSessionOn401 = true): Prom
     if (r.status === 401 && endSessionOn401) window.dispatchEvent(new Event("mbi:session-ended"));
     throw new Error(e.error);
   }
+  if (i?.method && !["GET", "HEAD"].includes(i.method.toUpperCase()) && !p.startsWith("/notifications")) window.dispatchEvent(new Event("mbi:notifications-refresh"));
   return r.status === 204 ? (undefined as T) : r.json();
 };
 const initials = (n: string) =>
@@ -351,8 +352,11 @@ function Notifications() {
   const load = () => api<CmsNotification[]>("/notifications").then(setItems).catch(() => undefined);
   useEffect(() => {
     load();
-    const timer = window.setInterval(load, 30_000);
-    return () => window.clearInterval(timer);
+    const refresh = () => { if (document.visibilityState === "visible") void load(); };
+    const timer = window.setInterval(refresh, 5_000);
+    window.addEventListener("mbi:notifications-refresh", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => { window.clearInterval(timer); window.removeEventListener("mbi:notifications-refresh", refresh); document.removeEventListener("visibilitychange", refresh); };
   }, []);
   const unread = items.filter((item) => !item.readAt);
   const markRead = async (id: string) => {
@@ -364,8 +368,8 @@ function Notifications() {
     setItems((current) => current.map((item) => ({ ...item, readAt: item.readAt || new Date().toISOString() })));
   };
   return <div className="notification-menu">
-    <button className="notification-trigger" type="button" onClick={() => setOpen((value) => !value)} aria-expanded={open} aria-label={`Notifications${unread.length ? `, ${unread.length} unread` : ""}`}>
-      <span aria-hidden="true">◉</span>
+    <button className="notification-trigger" type="button" onClick={() => { if (!open) void load(); setOpen((value) => !value); }} aria-expanded={open} aria-label={`Notifications${unread.length ? `, ${unread.length} unread` : ""}`}>
+      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>
       {unread.length > 0 && <b>{unread.length > 9 ? "9+" : unread.length}</b>}
     </button>
     {open && <section className="notification-panel" aria-label="Notifications">
