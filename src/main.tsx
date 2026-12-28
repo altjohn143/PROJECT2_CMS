@@ -1461,8 +1461,184 @@ function Reports() {
     </>
   );
 }
+function AccountOverview({ users }: { users?: { active: boolean; role: Role }[] }) {
+  const active = users?.filter((user) => user.active).length ?? 0;
+  const cards = [
+    {
+      label: "Total Staff Accounts",
+      count: users?.length,
+      path: "M13 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M2 21v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2M16 4a4 4 0 0 1 0 8m3 3a4 4 0 0 1 3 4v2",
+    },
+    {
+      label: "Active Accounts",
+      count: active,
+      path: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M7.5 12l3 3 6-6",
+    },
+    {
+      label: "MIS Administrators",
+      count: users?.filter((user) => user.role === "admin").length,
+      path: "M12 2 4 5v6q0 7 8 11 8-4 8-11V5ZM8.5 11.5l2.5 2.5 4.5-5",
+    },
+    {
+      label: "Inactive Accounts",
+      count: users && users.length - active,
+      path: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M8 12h8",
+    },
+  ];
+  return (
+    <>
+      <div className="account-heading">
+        <strong>MIS Administration</strong>
+        <h1>Account Access</h1>
+        <p>Review staff accounts and manage newsroom roles and desk assignments.</p>
+      </div>
+      <dl className="account-summary" aria-label="Account summary" aria-busy={!users}>
+        {cards.map(({ label, count, path }) => (
+          <div key={label}>
+            <dt>
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <path d={path} />
+              </svg>
+              {label}
+            </dt>
+            <dd>{users ? count : <span className="skeleton" />}</dd>
+          </div>
+        ))}
+      </dl>
+    </>
+  );
+}
+
+type StaffAccount = {
+  _id: string;
+  name: string;
+  email: string;
+  role: Role;
+  active: boolean;
+};
+
+function StaffAccounts({ users, loading, onAdd, onManage }: {
+  users: StaffAccount[];
+  loading: boolean;
+  onAdd: () => void;
+  onManage: (id: string) => void;
+}) {
+  const [search, setSearch] = useState("");
+  const [role, setRole] = useState("");
+  const [status, setStatus] = useState("");
+  const [page, setPage] = useState(1);
+  const query = search.trim().toLowerCase();
+  const filtered = users.filter((user) =>
+    (!role || user.role === role) &&
+    (!status || user.active === (status === "active")) &&
+    (!query || user.name.toLowerCase().includes(query) || user.email?.toLowerCase().includes(query))
+  );
+  const pageSize = 10;
+  const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const current = Math.min(page, pages);
+  const start = (current - 1) * pageSize;
+  const visible = filtered.slice(start, start + pageSize);
+  const reset = () => {
+    setSearch("");
+    setRole("");
+    setStatus("");
+    setPage(1);
+  };
+
+  return (
+    <section className="admin-table-card staff-directory" aria-labelledby="staff-title">
+      <div className="admin-table-heading">
+        <h2 id="staff-title">Staff accounts</h2>
+        <button disabled={loading} onClick={onAdd}>Add staff account</button>
+      </div>
+      <div className="staff-filters" onChange={() => setPage(1)}>
+        <label>
+          Search accounts
+          <input type="search" placeholder="Name or email address" value={search}
+            onChange={(event) => setSearch(event.target.value)} />
+        </label>
+        <label>
+          Role
+          <select value={role} onChange={(event) => setRole(event.target.value)}>
+            <option value="">All roles</option>
+            {Object.entries(roleName).map(([value, label]) =>
+              <option key={value} value={value}>{label}</option>
+            )}
+          </select>
+        </label>
+        <label>
+          Status
+          <select value={status} onChange={(event) => setStatus(event.target.value)}>
+            <option value="">All statuses</option>
+            <option value="active">Active</option>
+            <option value="inactive">Inactive</option>
+          </select>
+        </label>
+        <button className="admin-table-link" onClick={reset} disabled={!search && !role && !status}>
+          Clear filters
+        </button>
+      </div>
+      {loading ? (
+        <div className="staff-message" role="status">
+          Loading staff accounts…
+          {[1, 2, 3].map((row) => <div key={row} className="skeleton" />)}
+        </div>
+      ) : !visible.length ? (
+        <div className="staff-message" role="status">
+          {users.length ? "No matching accounts. Try another name or email, or clear the filters."
+            : "No staff accounts yet. Select Add staff account to create the first one."}
+        </div>
+      ) : (
+        <>
+          <table aria-labelledby="staff-title" role="table">
+            <thead role="rowgroup">
+              <tr role="row">
+                {["Staff member", "Role", "Status", "Action"].map((title) =>
+                  <th key={title} role="columnheader" scope="col">{title}</th>
+                )}
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              {visible.map((user) => (
+                <tr key={user._id} role="row">
+                  <td role="cell">
+                    <div className="staff-person">
+                      <span aria-hidden="true">{initials(user.name).toUpperCase()}</span>
+                      <div><strong>{user.name}</strong><small>{user.email}</small></div>
+                    </div>
+                  </td>
+                  <td role="cell">{roleName[user.role]}</td>
+                  <td role="cell">
+                    <span className="staff-badge" data-active={user.active}>
+                      {user.active ? "Active" : "Inactive"}
+                    </span>
+                  </td>
+                  <td role="cell">
+                    <button aria-label={`Manage ${user.name}`} onClick={() => onManage(user._id)}>Manage</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="staff-footer">
+            <span role="status">
+              {start + 1}–{start + visible.length} of {filtered.length} {filtered.length === 1 ? "account" : "accounts"}
+              {filtered.length !== users.length && ` (${users.length} total)`}
+            </span>
+            <nav aria-label="Staff account pages">
+              <button disabled={current === 1} onClick={() => setPage(current - 1)}>Previous</button>
+              <span>Page {current} of {pages}</span>
+              <button disabled={current === pages} onClick={() => setPage(current + 1)}>Next</button>
+            </nav>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
 function Admin() {
-  const [staffPage, setStaffPage] = useState(1);
   const [staffDialog, setStaffDialog] = useState<"add" | "manage" | null>(null);
   const [staffErrors, setStaffErrors] = useState<StaffErrors | null>(null);
   const [duplicateEmail, setDuplicateEmail] = useState("");
@@ -1473,15 +1649,25 @@ function Admin() {
     [note, setN] = useState(""),
     [loading, setLoading] = useState(true),
     [accountAction, setAccountAction] = useState<{ path: string; method: string; action: string }>();
-  const load = () => {
-    api<any[]>("/people").then((x) => {
-      setU(x);
-      if (!id && x[0]) setId(x[0]._id);
-    });
-    api<Desk[]>("/desks").then(setD).finally(() => setLoading(false));
+  const [loadFailed, setLoadFailed] = useState(false);
+  const load = async () => {
+    setLoading(true);
+    setLoadFailed(false);
+    try {
+      const [people, availableDesks] = await Promise.all([
+        api<any[]>("/people"),
+        api<Desk[]>("/desks"),
+      ]);
+      setU(people);
+      setD(availableDesks);
+      if (!id && people[0]) setId(people[0]._id);
+    } catch {
+      setLoadFailed(true);
+    } finally {
+      setLoading(false);
+    }
   };
   useEffect(load, []);
-  if (loading) return <NewsroomSkeleton />;
   const person = users.find((x) => x._id === id);
   const save = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -1544,14 +1730,25 @@ function Admin() {
   };
   return (
     <>
-      <section className="pagehead">
-        <div>
-          <p>MIS administration</p>
-          <h1>Account access</h1>
+      {loadFailed ? (
+        <div className="admin-table-card" role="alert">
+          Couldn’t load account access. <button className="admin-table-link" onClick={load}>Try again</button>
         </div>
-      </section>
+      ) : (
+        <AccountOverview users={loading ? undefined : users} />
+      )}
       <FloatingNotice message={note} error={!/^(Account access saved|Staff account provisioned|Account action completed)/.test(note)} dismiss={() => setN("")} />
-      <section className="admin-table-card"><div className="admin-table-heading"><div><h2>Staff accounts</h2><p>Manage staff access, roles, and desks.</p></div><button onClick={() => setStaffDialog("add")}>Add staff account</button></div><div className="admin-table-scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Action</th></tr></thead><tbody>{users.slice((staffPage - 1) * 10, staffPage * 10).map((user) => <tr key={user._id}><td>{user.name}</td><td>{user.email}</td><td>{roleName[user.role as Role]}</td><td>{user.active ? "Active" : "Inactive"}</td><td><button className="admin-table-link" onClick={() => { setId(user._id); setStaffDialog("manage"); }}>Manage</button></td></tr>)}</tbody></table></div><Pagination page={Math.min(staffPage, Math.max(1, Math.ceil(users.length / 10)))} pages={Math.ceil(users.length / 10)} total={users.length} onPageChange={setStaffPage} /></section>
+      {!loadFailed && (
+        <StaffAccounts
+          users={users}
+          loading={loading}
+          onAdd={() => setStaffDialog("add")}
+          onManage={(userId) => {
+            setId(userId);
+            setStaffDialog("manage");
+          }}
+        />
+      )}
       <IntegrationPanel />
       {staffDialog && <div className="admin-modal-backdrop" onMouseDown={() => setStaffDialog(null)}><div className="admin-modal" role="dialog" aria-modal="true" aria-label={staffDialog === "add" ? "Add staff account" : "Manage staff account"} onMouseDown={(e) => e.stopPropagation()}><button className="admin-modal-close" aria-label="Close" onClick={() => setStaffDialog(null)}>×</button><div className="account-grid">
         {staffDialog === "manage" &&
