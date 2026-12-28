@@ -23,6 +23,7 @@ import {
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { Node as TiptapNode, mergeAttributes } from "@tiptap/core";
+import { Document as WordDocument, Packer, Paragraph, TextRun, HeadingLevel, PageBreak } from "docx";
 import "./styles.css";
 import "./mailroom-fix.css";
 import "./login.css";
@@ -146,14 +147,20 @@ const stages: Stage[] = [
 ];
 const boardStages: Stage[] = [
   "Received",
+  "Pending Desk Assignment",
   "Desk Review",
   "Under Editing",
   "Revision Requested",
+  "Resubmitted / Under Review",
   "Editorially Approved",
+  "Assigned to Layout",
   "Layout In Progress",
+  "Layout Submitted",
   "Final Review",
   "Ready for Publication",
   "Published / Archived",
+  "Rejected",
+  "Withdrawn",
 ];
 const permittedMoves: Record<Role, Partial<Record<Stage, Stage[]>>> = {
   editor: {
@@ -830,19 +837,6 @@ function StoryPage({ u }: { u: Person }) {
     }, 1500);
     return () => clearTimeout(t);
   }, [ed?.getHTML(), s?.id, s?.body, s?.versions]);
-  const move = async (stage: Stage) => {
-    if (!s) return;
-    try {
-      const x = await api<Story>("/stories/" + s.id + "/transition", {
-        method: "POST",
-        body: JSON.stringify({ stage }),
-      });
-      setS({ ...s, ...x });
-      showNotice("Workflow updated.");
-    } catch (e) {
-      showNotice(e instanceof Error ? e.message : "Transition blocked.", true);
-    }
-  };
   const post = async () => {
     if (s && comment) {
       await api("/stories/" + s.id + "/comments", {
@@ -928,16 +922,7 @@ function StoryPage({ u }: { u: Person }) {
           {u.role === "editor" && (
             <button disabled={manualSaving} onClick={() => save()}>{manualSaving ? "Saving…" : "Save version"}</button>
           )}
-          <select
-            value=""
-            onChange={(e) => e.target.value && move(e.target.value as Stage)}
-          >
-            <option value="">Move story…</option>
-            {availableMoves(u.role, s.stage)
-              .map((x) => (
-                <option key={x}>{x}</option>
-              ))}
-          </select>
+          {u.role !== "layout" && <Link to="/board">Manage workflow</Link>}
         </div>
       </section>
       <section className="story-workspace">
@@ -1292,6 +1277,35 @@ function Layout({ u }: { u: Person }) {
       setNoticeError(false); setN("Page section copied.");
     } catch (error) { setNoticeError(true); setN(error instanceof Error ? error.message : "Could not copy this page."); }
   };
+  const downloadWord = async () => {
+    if (!s) return;
+    try {
+      const paragraphs: Paragraph[] = [];
+      const title = (value: string, heading?: typeof HeadingLevel.HEADING_1) => { if (value.trim()) paragraphs.push(new Paragraph({ text: value, ...(heading ? { heading } : {}) })); };
+      title(s.kicker || ""); title(s.headline, HeadingLevel.HEADING_1); title(s.deck || ""); title(s.byline || "");
+      const inline = (node: Node, bold = false, italics = false): TextRun[] => {
+        if (node.nodeType === Node.TEXT_NODE) return [new TextRun({ text: node.textContent || "", bold, italics })];
+        if (!(node instanceof HTMLElement)) return [];
+        if (node.tagName === "BR") return [new TextRun({ break: 1 })];
+        return Array.from(node.childNodes).flatMap((child) => inline(child, bold || ["STRONG", "B"].includes(node.tagName), italics || ["EM", "I"].includes(node.tagName)));
+      };
+      newspaperSections.forEach((section, index) => {
+        if (index > 0) paragraphs.push(new Paragraph({ children: [new PageBreak()] }));
+        paragraphs.push(new Paragraph({ children: [new TextRun({ text: `Newspaper page: ${section.page}`, bold: true })] }));
+        const container = document.createElement("div"); container.innerHTML = section.html;
+        for (const node of Array.from(container.childNodes)) {
+          if (node instanceof HTMLElement && ["UL", "OL"].includes(node.tagName)) {
+            Array.from(node.children).forEach((item, i) => paragraphs.push(new Paragraph({ children: [new TextRun(node.tagName === "OL" ? `${i + 1}. ` : "• "), ...inline(item)] })));
+          } else if (node instanceof HTMLElement && /^H[1-3]$/.test(node.tagName)) {
+            paragraphs.push(new Paragraph({ children: inline(node), heading: node.tagName === "H1" ? HeadingLevel.HEADING_1 : node.tagName === "H2" ? HeadingLevel.HEADING_2 : HeadingLevel.HEADING_3 }));
+          } else paragraphs.push(new Paragraph({ children: inline(node) }));
+        }
+      });
+      const blob = await Packer.toBlob(new WordDocument({ sections: [{ children: paragraphs }] }));
+      const url = URL.createObjectURL(blob); const link = document.createElement("a"); link.href = url; link.download = `${s.id}-story.docx`; link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setNoticeError(false); setN("Word document downloaded.");
+    } catch (error) { setNoticeError(true); setN(error instanceof Error ? error.message : "Could not create the Word document."); }
+  };
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!s) return;
@@ -1375,6 +1389,7 @@ function Layout({ u }: { u: Person }) {
               <Status stage={s.stage} />
               <h2>{s.headline}</h2>
               <button type="button" className="button-link" onClick={copyStory}>Copy all edited story</button>
+              <button type="button" className="button-link" onClick={downloadWord}>Download Word document</button>
               <p className="hint">Copies the edited story and available formatting. Original email fonts and sizes are not stored.</p>
               <h3>Newspaper page assignments</h3>
               <p className="hint">Select <b>Copy section</b> beside a page, then paste its text into your layout. Text before the first marker appears as “Unassigned beginning.” Markers are editorial instructions; final fit depends on the newspaper layout.</p>
