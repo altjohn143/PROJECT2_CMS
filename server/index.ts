@@ -5,6 +5,7 @@ import helmet from "helmet";
 import rateLimit from "express-rate-limit";
 import cookieParser from "cookie-parser";
 import { z } from "zod";
+import mongoose from "mongoose";
 import { connectDatabase } from "./db.js";
 import { provisionBootstrapAdmin, seedDemo } from "./seed.js";
 import {
@@ -926,20 +927,22 @@ app.get(
         ],
       },
     };
-    if (q.staff!.role === "layout") filter.layoutArtist = q.staff!.id;
+    if (q.staff!.role === "layout") filter.layoutArtist = new mongoose.Types.ObjectId(q.staff!.id);
     const [rows, total] = await Promise.all([
-      Story.find(filter)
-        .populate("desk editor layoutArtist", "name")
-        .sort({ dueDate: 1, updatedAt: -1 })
-        .skip((b.page - 1) * b.limit)
-        .limit(b.limit),
+      Story.aggregate([
+        { $match: filter },
+        { $addFields: { priorityRank: { $switch: { branches: [{ case: { $eq: ["$priority", "High"] }, then: 0 }, { case: { $eq: ["$priority", "Normal"] }, then: 1 }], default: 2 } }, deadlineMissing: { $cond: [{ $eq: [{ $ifNull: ["$dueDate", null] }, null] }, 1, 0] } } },
+        { $sort: { priorityRank: 1, deadlineMissing: 1, dueDate: 1, updatedAt: -1, _id: 1 } },
+        { $skip: (b.page - 1) * b.limit },
+        { $limit: b.limit },
+      ]).then((items) => Story.populate(items, { path: "desk editor layoutArtist", select: "name" })),
       Story.countDocuments(filter),
     ]);
     s.json({
       items: await Promise.all(
         rows.map(async (story) =>
           view({
-            ...story.toObject(),
+            ...story,
             attachmentCount: await Attachment.countDocuments({
               story: story._id,
             }),

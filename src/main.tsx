@@ -1343,7 +1343,7 @@ function Layout({ u }: { u: Person }) {
             >
               <b>{x.headline}</b>
               <span>
-                {x.desk} · {x.attachments} assets
+                {x.desk} · {x.attachments} assets · {x.priority || "Normal"} priority
               </span>
             </button>
           ))}
