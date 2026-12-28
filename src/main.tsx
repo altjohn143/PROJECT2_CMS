@@ -1,6 +1,7 @@
 import { validateStaff, type StaffErrors } from "./staffValidation";
 import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
+import { createPortal } from "react-dom";
 import {
   BrowserRouter,
   Link,
@@ -727,6 +728,10 @@ function Tools({ e }: { e: any }) {
     </div>
   );
 }
+function FloatingNotice({ message, error, dismiss }: { message: string; error: boolean; dismiss: () => void }) {
+  useEffect(() => { if (!message) return; const timer = window.setTimeout(dismiss, 5000); return () => window.clearTimeout(timer); }, [message, error]);
+  return message ? createPortal(<div className={`story-toast ${error ? "story-toast-error" : "story-toast-success"}`} role={error ? "alert" : "status"}><span>{message}</span><button type="button" aria-label="Dismiss notification" onClick={dismiss}>×</button></div>, document.body) : null;
+}
 function StoryPage({ u }: { u: Person }) {
   const { id } = useParams();
   const [s, setS] = useState<Story>(),
@@ -737,6 +742,7 @@ function StoryPage({ u }: { u: Person }) {
     [feedback, setF] = useState(""),
     [preview, setPreview] = useState<AttachmentPreview>();
   const [noticeError, setNoticeError] = useState(false);
+  const savingRef = React.useRef(false);
   const showNotice = (message: string, isError = false) => { setNoticeError(isError); setN(message); };
   useEffect(() => {
     if (!note) return;
@@ -767,6 +773,12 @@ function StoryPage({ u }: { u: Person }) {
   useEffect(load, [id, ed, s?.deskId]);
   const save = async (auto = false) => {
     if (!s || !ed) return;
+    if (savingRef.current) {
+      if (!auto) showNotice("A save is already in progress. Please wait.");
+      return;
+    }
+    savingRef.current = true;
+    const savedBody = ed.getHTML();
     try {
       const next = await api<Story>("/stories/" + s.id, {
         method: "PATCH",
@@ -775,7 +787,7 @@ function StoryPage({ u }: { u: Person }) {
           headline: s.headline,
           deck: s.deck,
           byline: s.byline,
-          body: ed.getHTML(),
+          body: savedBody,
           summary: s.summary,
           category: s.category,
           priority: s.priority,
@@ -788,10 +800,12 @@ function StoryPage({ u }: { u: Person }) {
           changeNote: auto ? "Autosaved editorial draft" : "Editorial update",
         }),
       });
-      setS({ ...s, ...next, body: ed.getHTML() });
+      setS((current) => current ? { ...current, ...next, body: savedBody } : current);
       if (!auto) showNotice("Version saved.");
     } catch (e) {
       showNotice(e instanceof Error ? e.message : "Save failed", true);
+    } finally {
+      savingRef.current = false;
     }
   };
   useEffect(() => {
@@ -800,7 +814,7 @@ function StoryPage({ u }: { u: Person }) {
       if (ed.getHTML() !== s.body && u.role === "editor") save(true);
     }, 1500);
     return () => clearTimeout(t);
-  }, [ed?.getHTML(), s?.id]);
+  }, [ed?.getHTML(), s?.id, s?.body, s?.versions]);
   const move = async (stage: Stage) => {
     if (!s) return;
     try {
@@ -852,7 +866,7 @@ function StoryPage({ u }: { u: Person }) {
       <div className="crumb">
         <Link to="/submissions">Submissions</Link> / {s.id}
       </div>
-      {note && <div className={`story-toast ${noticeError ? "story-toast-error" : "story-toast-success"}`} role={noticeError ? "alert" : "status"}><span>{note}</span><button type="button" aria-label="Dismiss notification" onClick={() => setN("")}>×</button></div>}
+      <FloatingNotice message={note} error={noticeError} dismiss={() => setN("")} />
       <section className="storytop">
         <div>
           <Status stage={s.stage} />
@@ -1207,7 +1221,7 @@ function Board({ u }: { u: Person }) {
         </div>
         <span className="rolechip">{roleName[u.role]}</span>
       </section>
-      {note && <p className="notice">{note}</p>}
+      <FloatingNotice message={note} error={true} dismiss={() => setN("")} />
       <DndContext sensors={sensors} onDragEnd={end}>
         <div className="board">
           {boardStages.map((x) => (
@@ -1224,6 +1238,7 @@ function Layout({ u }: { u: Person }) {
     [s, setS] = useState<Story>(),
     [out, setO] = useState<Output[]>([]),
     [note, setN] = useState(""),
+    [noticeError, setNoticeError] = useState(false),
     [uploading, setUploading] = useState(false),
     [loading, setLoading] = useState(true),
     [page, setPage] = useState(1),
@@ -1253,11 +1268,11 @@ function Layout({ u }: { u: Person }) {
     const kind = String(f.get("kind") || "proof") as "proof" | "final";
     const file = f.get("file");
     if (!(file instanceof File) || !file.size) {
-      setN("Choose a proof or final file to upload.");
+      setNoticeError(true); setN("Choose a proof or final file to upload.");
       return;
     }
     if (file.size > 8 * 1024 * 1024) {
-      setN("Layout files must be 8 MB or smaller.");
+      setNoticeError(true); setN("Layout files must be 8 MB or smaller.");
       return;
     }
     try {
@@ -1278,12 +1293,12 @@ function Layout({ u }: { u: Person }) {
           note: f.get("note"),
         }),
       });
-      setN(kind === "final" ? "Final file submitted for editor or management review." : "Proof uploaded to the controlled Drive folder.");
+      setNoticeError(false); setN(kind === "final" ? "Final file submitted for editor or management review." : "Proof uploaded to the controlled Drive folder.");
       form.reset();
       load();
       api<Output[]>("/stories/" + s.id + "/layout-outputs").then(setO);
     } catch (x) {
-      setN(x instanceof Error ? x.message : "Submission failed");
+      setNoticeError(true); setN(x instanceof Error ? x.message : "Submission failed");
     } finally {
       setUploading(false);
     }
@@ -1293,7 +1308,7 @@ function Layout({ u }: { u: Person }) {
       method: "POST",
       body: JSON.stringify({ approved }),
     });
-    setN(approved ? "Proof approved." : "Revision requested.");
+    setNoticeError(false); setN(approved ? "Proof approved." : "Revision requested.");
     if (s) api<Output[]>("/stories/" + s.id + "/layout-outputs").then(setO);
   };
   if (loading) return <NewsroomSkeleton />;
@@ -1305,7 +1320,7 @@ function Layout({ u }: { u: Person }) {
           <h1>Approved stories & proofs</h1>
         </div>
       </section>
-      {note && <p className="notice">{note}</p>}
+      <FloatingNotice message={note} error={noticeError} dismiss={() => setN("")} />
       <section className="layout-grid">
         <aside className="layout-list">
           {rows.map((x) => (
@@ -1526,7 +1541,7 @@ function Admin() {
           <h1>Account access</h1>
         </div>
       </section>
-      {note && <p className="notice">{note}</p>}
+      <FloatingNotice message={note} error={!/^(Account access saved|Staff account provisioned|Account action completed)/.test(note)} dismiss={() => setN("")} />
       <div className="admin-grid account-grid">
         <section className="admin-card">
           <h2>Manage staff account</h2>
@@ -1653,7 +1668,7 @@ function IntegrationPanel() {
   return (
     <section className="admin-card">
       <h2>Reporter & Gmail integration</h2>
-      {note && <p className="notice">{note}</p>}
+      <FloatingNotice message={note} error={false} dismiss={() => setN("")} />
       <form className="userform" onSubmit={reporter}>
         <input required name="name" placeholder="Reporter name" />
         <input
