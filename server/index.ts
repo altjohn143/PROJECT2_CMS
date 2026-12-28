@@ -654,6 +654,7 @@ app.patch(
         changeNote: z.string().max(500).optional(),
         editor: z.string().optional(),
         layoutArtist: z.string().optional(),
+        sendToLayout: z.boolean().optional(),
         desk: z.string().optional(),
         priority: z.enum(["High", "Normal", "Low"]).optional(),
         expectedVersion: z.number().int().min(1),
@@ -695,6 +696,12 @@ app.patch(
               "Assigned layout artist must be active and have the Layout artist role.",
           });
     }
+    const previousStage = x.stage;
+    const previousLayoutArtist = String(x.layoutArtist || "");
+    const handoffStages = ["Received", "Pending Desk Assignment", "Desk Review", "Under Editing", "Resubmitted / Under Review", "Editorially Approved"];
+    const sendToLayout = b.sendToLayout === true;
+    if (sendToLayout && (!b.layoutArtist || !handoffStages.includes(x.stage)))
+      return s.status(409).json({ error: "This story cannot be sent to layout from its current stage. Review its status first." });
     Object.assign(x, {
       // The first editor who makes a real change takes responsibility for the story.
       editor: b.editor ?? x.editor ?? q.staff!.id,
@@ -716,6 +723,7 @@ app.patch(
             ? new Date(b.dueDate)
             : undefined,
     });
+    if (sendToLayout) x.stage = "Assigned to Layout";
     if (
       b.kicker !== undefined ||
       b.headline ||
@@ -741,6 +749,12 @@ app.patch(
       });
     }
     await x.save();
+    if (sendToLayout) {
+      await WorkflowEvent.create({ story: x._id, previousStage, nextStage: "Assigned to Layout", actor: q.staff!.id, reason: "Editor approved and sent the story to layout", version: x.currentVersion });
+      await Notification.create({ recipient: b.layoutArtist, type: "layout.assigned", message: `${x.publicId} was assigned to you for layout.`, story: x._id });
+    } else if (b.layoutArtist && b.layoutArtist !== previousLayoutArtist && ["Assigned to Layout", "Layout In Progress"].includes(x.stage)) {
+      await Notification.create({ recipient: b.layoutArtist, type: "layout.assigned", message: `${x.publicId} was assigned to you for layout.`, story: x._id });
+    }
     await ActivityLog.create({
       actor: q.staff!.id,
       action: "story.updated",
@@ -1192,24 +1206,35 @@ app.post(
       !q.staff!.desks.includes(String(story.desk))
     )
       return s.status(403).json({ error: "Not permitted for this desk." });
+    if (!["Layout Submitted", "Final Review"].includes(story.stage) || output.status !== "submitted")
+      return s.status(409).json({ error: "This layout is no longer awaiting review." });
+    const latest = await LayoutOutput.findOne({ story: story._id }).sort({ version: -1 });
+    if (String(latest?._id) !== String(output._id)) return s.status(409).json({ error: "Only the latest layout version can be reviewed." });
+    if (!b.approved && !b.note?.trim()) return s.status(400).json({ error: "Please describe the layout changes needed." });
     output.status = b.approved ? "approved" : "revision_requested";
     output.note = b.note || output.note;
     if (b.approved) {
       output.approvedBy = q.staff!.id;
       output.approvedAt = new Date();
       const previous = story.stage;
-      story.stage = "Final Review";
+      story.stage = output.kind === "final" ? "Ready for Publication" : "Layout In Progress";
       await story.save();
       await WorkflowEvent.create({
         story: story._id,
         previousStage: previous,
-        nextStage: "Final Review",
+        nextStage: story.stage,
         actor: q.staff!.id,
-        reason: "Layout proof approved",
+        reason: output.kind === "final" ? "Final layout approved for publication" : "Proof approved; final file requested",
         version: story.currentVersion,
       });
+    } else {
+      const previous = story.stage;
+      story.stage = "Layout In Progress";
+      await story.save();
+      await WorkflowEvent.create({ story: story._id, previousStage: previous, nextStage: story.stage, actor: q.staff!.id, reason: `Layout changes requested: ${b.note.trim()}`, version: story.currentVersion });
     }
     await output.save();
+    if (story.layoutArtist) await Notification.create({ recipient: story.layoutArtist, type: "layout.reviewed", message: b.approved ? `${story.publicId}: ${output.kind === "final" ? "Final layout approved." : "Proof approved; please upload the final file."}` : `${story.publicId}: Layout changes requested: ${b.note.trim()}`, story: story._id });
     s.json(output);
   }),
 );

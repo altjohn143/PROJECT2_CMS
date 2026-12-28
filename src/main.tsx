@@ -11,15 +11,6 @@ import {
   useNavigate,
   useParams,
 } from "react-router-dom";
-import {
-  DndContext,
-  PointerSensor,
-  useDraggable,
-  useDroppable,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-} from "@dnd-kit/core";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { Node as TiptapNode, mergeAttributes } from "@tiptap/core";
@@ -112,6 +103,7 @@ type Output = {
   kind: string;
   driveId: string;
   status: string;
+  note?: string;
 };
 type CmsNotification = {
   _id: string;
@@ -162,36 +154,6 @@ const boardStages: Stage[] = [
   "Rejected",
   "Withdrawn",
 ];
-const permittedMoves: Record<Role, Partial<Record<Stage, Stage[]>>> = {
-  editor: {
-    "Received": ["Pending Desk Assignment"],
-    "Pending Desk Assignment": ["Desk Review"],
-    "Desk Review": ["Under Editing", "Revision Requested", "Rejected"],
-    "Under Editing": ["Revision Requested", "Editorially Approved"],
-    "Revision Requested": ["Resubmitted / Under Review"],
-    "Resubmitted / Under Review": ["Under Editing", "Editorially Approved", "Rejected"],
-    "Editorially Approved": ["Assigned to Layout"],
-    "Layout Submitted": ["Final Review"],
-    "Final Review": ["Ready for Publication", "Revision Requested"],
-    "Ready for Publication": ["Published / Archived"],
-  },
-  layout: {
-    "Assigned to Layout": ["Layout In Progress"],
-    "Layout In Progress": ["Layout Submitted"],
-  },
-  management: {
-    "Layout Submitted": ["Final Review"],
-    "Final Review": ["Ready for Publication", "Revision Requested"],
-    "Ready for Publication": ["Published / Archived"],
-  },
-  admin: {
-    "Received": ["Pending Desk Assignment"],
-    "Pending Desk Assignment": ["Desk Review"],
-    "Desk Review": ["Rejected"],
-    "Revision Requested": ["Resubmitted / Under Review"],
-  },
-};
-const availableMoves = (role: Role, stage: Stage) => permittedMoves[role][stage] || [];
 const roleName: Record<Role, string> = {
   editor: "Editor",
   layout: "Layout artist",
@@ -755,12 +717,14 @@ function StoryPage({ u }: { u: Person }) {
   const { id } = useParams();
   const [s, setS] = useState<Story>(),
     [people, setP] = useState<Staff[]>([]),
-    [desks, setD] = useState<Desk[]>([]),
     [note, setN] = useState(""),
     [comment, setC] = useState(""),
     [feedback, setF] = useState(""),
     [preview, setPreview] = useState<AttachmentPreview>();
   const [noticeError, setNoticeError] = useState(false);
+  const [reviewOutputs, setReviewOutputs] = useState<Output[]>([]);
+  const [reviewNote, setReviewNote] = useState("");
+  const [confirmAction, setConfirmAction] = useState<"handoff" | "approve" | "revision" | "publish" | null>(null);
   const [manualSaving, setManualSaving] = useState(false);
   const savingRef = React.useRef(false);
   const showNotice = (message: string, isError = false) => { setNoticeError(isError); setN(message); };
@@ -786,12 +750,10 @@ function StoryPage({ u }: { u: Person }) {
         .then(setP)
         .catch(() => setP([]));
     else setP([]);
-    api<Desk[]>("/desks")
-      .then(setD)
-      .catch(() => undefined);
+    if (["editor", "management"].includes(u.role) && id) api<Output[]>(`/stories/${id}/layout-outputs`).then(setReviewOutputs).catch(() => setReviewOutputs([]));
   };
   useEffect(load, [id, ed, s?.deskId]);
-  const save = async (auto = false) => {
+  const save = async (auto = false, handoff = false) => {
     if (!s || !ed) return;
     if (savingRef.current) {
       if (!auto) showNotice("A save is already in progress. Please wait.");
@@ -814,7 +776,8 @@ function StoryPage({ u }: { u: Person }) {
           priority: s.priority,
           dueDate: s.dueDate || null,
           editor: s.editorId || undefined,
-          layoutArtist: s.layoutArtistId || undefined,
+          layoutArtist: !auto ? s.layoutArtistId || undefined : undefined,
+          sendToLayout: handoff,
           desk: s.deskId,
           labels: s.labels || [],
           expectedVersion: s.versions,
@@ -822,13 +785,33 @@ function StoryPage({ u }: { u: Person }) {
         }),
       });
       setS((current) => current ? { ...current, ...next, body: savedBody } : current);
-      if (!auto) showNotice("Version saved.");
+      if (!auto) showNotice(next.stage === "Assigned to Layout" && s.stage !== "Assigned to Layout" ? "Story saved and sent to the layout artist." : "Version saved.");
     } catch (e) {
       showNotice(e instanceof Error ? e.message : "Save failed", true);
     } finally {
       savingRef.current = false;
       if (!auto) setManualSaving(false);
     }
+  };
+  const confirmWorkflow = async () => {
+    const action = confirmAction;
+    setConfirmAction(null);
+    if (!s || !action) return;
+    if (action === "handoff") { await save(false, true); return; }
+    try {
+      if (action === "publish") {
+        const updated = await api<Story>(`/stories/${s.id}/transition`, { method: "POST", body: JSON.stringify({ stage: "Published / Archived" }) });
+        setS((current) => current ? { ...current, ...updated } : current);
+        showNotice("Story marked as published and archived.");
+      } else {
+        const output = reviewOutputs[0];
+        if (!output) throw new Error("No layout file is available for review.");
+        await api(`/layout-outputs/${output._id}/decision`, { method: "POST", body: JSON.stringify({ approved: action === "approve", note: reviewNote.trim() }) });
+        setReviewNote("");
+        showNotice(action === "revision" ? "Layout changes requested." : output.kind === "final" ? "Final layout approved for publication." : "Proof approved; the artist can upload the final file.");
+        load();
+      }
+    } catch (error) { showNotice(error instanceof Error ? error.message : "Workflow action failed.", true); }
   };
   useEffect(() => {
     if (!ed || !s) return;
@@ -922,9 +905,12 @@ function StoryPage({ u }: { u: Person }) {
           {u.role === "editor" && (
             <button disabled={manualSaving} onClick={() => save()}>{manualSaving ? "Saving…" : "Save version"}</button>
           )}
-          {u.role !== "layout" && <Link to="/board">Manage workflow</Link>}
+          {u.role === "editor" && s.layoutArtistId && ["Received", "Pending Desk Assignment", "Desk Review", "Under Editing", "Resubmitted / Under Review", "Editorially Approved"].includes(s.stage) && <button disabled={manualSaving} onClick={() => setConfirmAction("handoff")}>Save and send to layout</button>}
+          {u.role !== "layout" && <Link className="workflow-link" to="/board">Open workflow board <span aria-hidden="true">→</span></Link>}
         </div>
       </section>
+      {["editor", "management"].includes(u.role) && ["Layout Submitted", "Final Review", "Ready for Publication"].includes(s.stage) && <section className="workflow-review"><h2>Layout review and publication</h2>{s.stage === "Ready for Publication" ? <><p>Confirm that the story has been published before marking it as published and archived.</p><button onClick={() => setConfirmAction("publish")}>Mark as published</button></> : <>{reviewOutputs[0] ? <><p>Latest {reviewOutputs[0].kind}: <a href={`https://drive.google.com/file/d/${encodeURIComponent(reviewOutputs[0].driveId)}/view`} target="_blank" rel="noreferrer">{reviewOutputs[0].name} ↗</a></p><label htmlFor="layout-review-note">Changes needed (required when requesting changes)</label><textarea id="layout-review-note" value={reviewNote} onChange={(e) => setReviewNote(e.target.value)} placeholder="Describe what the layout artist should change" /><div><button onClick={() => setConfirmAction("approve")}>{reviewOutputs[0].kind === "final" ? "Approve for publication" : "Approve proof"}</button><button className="quiet" onClick={() => { if (!reviewNote.trim()) { showNotice("Describe the layout changes needed first.", true); return; } setConfirmAction("revision"); }}>Request layout changes</button></div></> : <p>No layout file is available for review.</p>}</>}</section>}
+      {confirmAction && <ConfirmDialog title={confirmAction === "handoff" ? "Send this story to layout?" : confirmAction === "publish" ? "Mark this story as published?" : confirmAction === "revision" ? "Request layout changes?" : "Approve this layout?"} detail={confirmAction === "handoff" ? "This saves your changes, approves the story for layout, and notifies the assigned artist." : confirmAction === "publish" ? "Confirm that publication has already happened. This updates the CMS record; it does not publish to a website." : confirmAction === "revision" ? "The story will return to the layout artist with your note." : "The layout artist will be notified of the review decision."} confirmLabel={confirmAction === "handoff" ? "Send to layout" : confirmAction === "publish" ? "Mark as published" : confirmAction === "revision" ? "Request changes" : "Approve"} onCancel={() => setConfirmAction(null)} onConfirm={confirmWorkflow} />}
       <section className="story-workspace">
         <article>
           {u.role === "editor" && <><Tools e={ed} /><div className="page-marker-tools"><label htmlFor="newspaper-page">Newspaper page</label><input id="newspaper-page" placeholder="e.g. A1 or A3" maxLength={10} /><button type="button" onClick={() => { const input = document.getElementById("newspaper-page") as HTMLInputElement; const page = input.value.trim().toUpperCase(); if (!/^[A-Z]{1,3}[0-9]{1,3}$/.test(page)) { showNotice("Enter a page such as A1 or A3.", true); return; } ed?.chain().focus().insertContent({ type: "newspaperPage", attrs: { page } }).run(); input.value = ""; }}>Insert page marker</button><small>Place the cursor where this newspaper page begins, then save the story.</small></div></>}
@@ -1018,6 +1004,7 @@ function StoryPage({ u }: { u: Person }) {
                     </option>
                   ))}
               </select>
+              {u.role === "editor" && <small>Choose an artist, then select Save and send to layout when the story is ready.</small>}
             </label>
           </section>
           <section className="meta-panel">
@@ -1128,21 +1115,8 @@ function StoryPage({ u }: { u: Person }) {
   );
 }
 function Card({ s }: { s: Story }) {
-  const { attributes, listeners, setNodeRef, transform } = useDraggable({
-    id: s.id,
-  });
   return (
-    <div
-      ref={setNodeRef}
-      {...attributes}
-      {...listeners}
-      className="card"
-      style={{
-        transform: transform
-          ? `translate(${transform.x}px,${transform.y}px)`
-          : undefined,
-      }}
-    >
+    <div className="card">
       <Status stage={s.stage} />
       <Link to={"/stories/" + s.id}>
         <h3>{s.headline}</h3>
@@ -1154,9 +1128,8 @@ function Card({ s }: { s: Story }) {
   );
 }
 function Lane({ stage, rows }: { stage: Stage; rows: Story[] }) {
-  const { setNodeRef, isOver } = useDroppable({ id: stage });
   return (
-    <section ref={setNodeRef} className={"lane " + (isOver ? "over" : "")}>
+    <section className="lane">
       <h2>
         {stage}
         <span>{rows.length}</span>
@@ -1169,34 +1142,11 @@ function Lane({ stage, rows }: { stage: Stage; rows: Story[] }) {
 }
 function Board({ u }: { u: Person }) {
   const [rows, setRows] = useState<Story[]>([]),
-    [note, setN] = useState(""),
     [loading, setLoading] = useState(true);
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-  );
   const load = () =>
     api<{ items: Story[] }>("/stories?limit=50").then((x) => setRows(x.items)).finally(() => setLoading(false));
   useEffect(load, []);
   if (loading) return <NewsroomSkeleton kind="board" />;
-  const end = async (e: DragEndEvent) => {
-    const s = rows.find((x) => x.id === e.active.id),
-      to = String(e.over?.id || "") as Stage;
-    if (!s || !to || s.stage === to) return;
-    if (!availableMoves(u.role, s.stage).includes(to)) {
-      setN(`Editors must follow the workflow: this story can move from ${s.stage} only to ${availableMoves(u.role, s.stage).join(" or ") || "no further stage"}.`);
-      return;
-    }
-    try {
-      const n = await api<Story>("/stories/" + s.id + "/transition", {
-        method: "POST",
-        body: JSON.stringify({ stage: to }),
-      });
-      setRows((r) => r.map((x) => (x.id === s.id ? { ...x, ...n } : x)));
-    } catch (x) {
-      setN(x instanceof Error ? x.message : "Transition blocked");
-      load();
-    }
-  };
   return (
     <>
       <section className="pagehead">
@@ -1206,19 +1156,19 @@ function Board({ u }: { u: Person }) {
         </div>
         <span className="rolechip">{roleName[u.role]}</span>
       </section>
-      <FloatingNotice message={note} error={true} dismiss={() => setN("")} />
-      <DndContext sensors={sensors} onDragEnd={end}>
         <div className="board">
           {boardStages.map((x) => (
             <Lane key={x} stage={x} rows={rows.filter((s) => s.stage === x)} />
           ))}
         </div>
-      </DndContext>
-      <p className="hint">Drops are always verified by the backend.</p>
+      <p className="hint">View story progress here. Select a story to open its details.</p>
     </>
   );
 }
 function Layout({ u }: { u: Person }) {
+  const [confirmUpload, setConfirmUpload] = useState(false);
+  const approvedUpload = React.useRef(false);
+  const uploadForm = React.useRef<HTMLFormElement | null>(null);
   const [rows, setRows] = useState<Story[]>([]),
     [s, setS] = useState<Story>(),
     [out, setO] = useState<Output[]>([]),
@@ -1322,6 +1272,8 @@ function Layout({ u }: { u: Person }) {
       setNoticeError(true); setN("Layout files must be 8 MB or smaller.");
       return;
     }
+    if (!approvedUpload.current) { uploadForm.current = form; setConfirmUpload(true); return; }
+    approvedUpload.current = false;
     try {
       setUploading(true);
       const base64 = await new Promise<string>((resolve, reject) => {
@@ -1349,14 +1301,6 @@ function Layout({ u }: { u: Person }) {
     } finally {
       setUploading(false);
     }
-  };
-  const decision = async (o: Output, approved: boolean) => {
-    await api("/layout-outputs/" + o._id + "/decision", {
-      method: "POST",
-      body: JSON.stringify({ approved }),
-    });
-    setNoticeError(false); setN(approved ? "Proof approved." : "Revision requested.");
-    if (s) api<Output[]>("/stories/" + s.id + "/layout-outputs").then(setO);
   };
   if (loading) return <NewsroomSkeleton />;
   return (
@@ -1407,21 +1351,8 @@ function Layout({ u }: { u: Person }) {
                     <small>
                       {o.kind} · {o.status} · Drive ID {o.driveId}
                     </small>
+                    {o.note && <small>Review / production note: {o.note}</small>}
                   </span>
-                  {["editor", "management"].includes(u.role) &&
-                    o.status === "submitted" && (
-                      <span>
-                        <button onClick={() => decision(o, true)}>
-                          Approve
-                        </button>
-                        <button
-                          className="quiet"
-                          onClick={() => decision(o, false)}
-                        >
-                          Request revision
-                        </button>
-                      </span>
-                    )}
                 </div>
               ))}
               {u.role === "layout" && (
@@ -1452,6 +1383,7 @@ function Layout({ u }: { u: Person }) {
       </section>
       {!rows.length && <p className="empty-state">No approved stories are assigned to this layout queue.</p>}
       <Pagination {...meta} page={page} onPageChange={load} />
+      {confirmUpload && <ConfirmDialog title="Submit this layout file?" detail="The selected proof or final file will be uploaded to Drive and sent for review." confirmLabel="Upload file" onCancel={() => setConfirmUpload(false)} onConfirm={() => { setConfirmUpload(false); approvedUpload.current = true; uploadForm.current?.requestSubmit(); }} />}
     </>
   );
 }
