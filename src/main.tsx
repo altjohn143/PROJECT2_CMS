@@ -736,6 +736,13 @@ function StoryPage({ u }: { u: Person }) {
     [comment, setC] = useState(""),
     [feedback, setF] = useState(""),
     [preview, setPreview] = useState<AttachmentPreview>();
+  const [noticeError, setNoticeError] = useState(false);
+  const showNotice = (message: string, isError = false) => { setNoticeError(isError); setN(message); };
+  useEffect(() => {
+    if (!note) return;
+    const timer = window.setTimeout(() => setN(""), 5000);
+    return () => window.clearTimeout(timer);
+  }, [note, noticeError]);
   const ed = useEditor({
     extensions: [StarterKit],
     content: "<p></p>",
@@ -782,9 +789,9 @@ function StoryPage({ u }: { u: Person }) {
         }),
       });
       setS({ ...s, ...next, body: ed.getHTML() });
-      if (!auto) setN("Version saved.");
+      if (!auto) showNotice("Version saved.");
     } catch (e) {
-      setN(e instanceof Error ? e.message : "Save failed");
+      showNotice(e instanceof Error ? e.message : "Save failed", true);
     }
   };
   useEffect(() => {
@@ -802,9 +809,9 @@ function StoryPage({ u }: { u: Person }) {
         body: JSON.stringify({ stage }),
       });
       setS({ ...s, ...x });
-      setN("Workflow updated.");
+      showNotice("Workflow updated.");
     } catch (e) {
-      setN(e instanceof Error ? e.message : "Transition blocked.");
+      showNotice(e instanceof Error ? e.message : "Transition blocked.", true);
     }
   };
   const post = async () => {
@@ -824,7 +831,7 @@ function StoryPage({ u }: { u: Person }) {
         body: JSON.stringify({ type: "revision_request", message: feedback }),
       });
       setF("");
-      setN("Revision request queued for Gmail delivery.");
+      showNotice("Revision request queued for Gmail delivery.");
       load();
     }
   };
@@ -836,7 +843,7 @@ function StoryPage({ u }: { u: Person }) {
       );
       setPreview(result);
     } catch (e) {
-      setN(e instanceof Error ? e.message : "Attachment preview is unavailable.");
+      showNotice(e instanceof Error ? e.message : "Attachment preview is unavailable.", true);
     }
   };
   if (!s) return <div className="loading">Loading story…</div>;
@@ -845,7 +852,7 @@ function StoryPage({ u }: { u: Person }) {
       <div className="crumb">
         <Link to="/submissions">Submissions</Link> / {s.id}
       </div>
-      {note && <p className="notice">{note}</p>}
+      {note && <div className={`story-toast ${noticeError ? "story-toast-error" : "story-toast-success"}`} role={noticeError ? "alert" : "status"}><span>{note}</span><button type="button" aria-label="Dismiss notification" onClick={() => setN("")}>×</button></div>}
       <section className="storytop">
         <div>
           <Status stage={s.stage} />
