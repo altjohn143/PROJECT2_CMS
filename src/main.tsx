@@ -1468,6 +1468,8 @@ function Reports() {
   );
 }
 function Admin() {
+  const [staffPage, setStaffPage] = useState(1);
+  const [staffDialog, setStaffDialog] = useState<"add" | "manage" | null>(null);
   const [staffErrors, setStaffErrors] = useState<StaffErrors | null>(null);
   const [duplicateEmail, setDuplicateEmail] = useState("");
   const [provisioning, setProvisioning] = useState(false);
@@ -1527,6 +1529,7 @@ function Admin() {
       await api("/users", { method: "POST", body: JSON.stringify(data) });
       setN("Staff account provisioned.");
       form.reset();
+      setStaffDialog(null);
       setStaffErrors(null);
       setDuplicateEmail("");
       load();
@@ -1554,7 +1557,10 @@ function Admin() {
         </div>
       </section>
       <FloatingNotice message={note} error={!/^(Account access saved|Staff account provisioned|Account action completed)/.test(note)} dismiss={() => setN("")} />
-      <div className="admin-grid account-grid">
+      <section className="admin-table-card"><div className="admin-table-heading"><div><h2>Staff accounts</h2><p>Manage staff access, roles, and desks.</p></div><button onClick={() => setStaffDialog("add")}>Add staff account</button></div><div className="admin-table-scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Action</th></tr></thead><tbody>{users.slice((staffPage - 1) * 10, staffPage * 10).map((user) => <tr key={user._id}><td>{user.name}</td><td>{user.email}</td><td>{roleName[user.role as Role]}</td><td>{user.active ? "Active" : "Inactive"}</td><td><button className="admin-table-link" onClick={() => { setId(user._id); setStaffDialog("manage"); }}>Manage</button></td></tr>)}</tbody></table></div><Pagination page={Math.min(staffPage, Math.max(1, Math.ceil(users.length / 10)))} pages={Math.ceil(users.length / 10)} total={users.length} onPageChange={setStaffPage} /></section>
+      <IntegrationPanel />
+      {staffDialog && <div className="admin-modal-backdrop" onMouseDown={() => setStaffDialog(null)}><div className="admin-modal" role="dialog" aria-modal="true" aria-label={staffDialog === "add" ? "Add staff account" : "Manage staff account"} onMouseDown={(e) => e.stopPropagation()}><button className="admin-modal-close" aria-label="Close" onClick={() => setStaffDialog(null)}>×</button><div className="account-grid">
+        {staffDialog === "manage" &&
         <section className="admin-card">
           <h2>Manage staff account</h2>
           <select value={id} onChange={(e) => setId(e.target.value)}>
@@ -1610,7 +1616,8 @@ function Admin() {
               Delete
             </button>
           </div>
-        </section>
+        </section>}
+        {staffDialog === "add" &&
         <section className="admin-card">
           <h2>Add staff account</h2>
           <form className="userform" noValidate onChange={revalidate} onSubmit={provision}>
@@ -1646,14 +1653,15 @@ function Admin() {
             {fieldError("desks")}
             <button disabled={provisioning}>Provision account</button>
           </form>
-        </section>
-        <IntegrationPanel />
-      </div>
+        </section>}
+      </div></div></div>}
       {accountAction && <ConfirmDialog title={`${accountAction.action} this staff account?`} detail="This may immediately remove the person's access to MBI Newsroom. You can archive an account instead of deleting its history." confirmLabel={accountAction.action} danger onCancel={() => setAccountAction(undefined)} onConfirm={life} />}
     </>
   );
 }
 function IntegrationPanel() {
+  const [page, setPage] = useState(1);
+  const [showSync, setShowSync] = useState(false);
   const [reporters, setR] = useState<any[]>([]),
     [jobs, setJ] = useState<any[]>([]),
     [note, setN] = useState("");
@@ -1664,7 +1672,8 @@ function IntegrationPanel() {
   useEffect(load, []);
   const reporter = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const f = new FormData(e.currentTarget);
+    const form = e.currentTarget;
+    const f = new FormData(form);
     await api("/reporters", {
       method: "POST",
       body: JSON.stringify({
@@ -1674,12 +1683,12 @@ function IntegrationPanel() {
       }),
     });
     setN("Reporter allowlist entry added.");
-    e.currentTarget.reset();
+    form.reset();
     load();
   };
   return (
-    <section className="admin-card">
-      <h2>Reporter & Gmail integration</h2>
+    <section className="admin-table-card">
+      <div className="admin-table-heading"><div><h2>Approved reporters</h2><p>Reporters who can submit stories by email.</p></div><button onClick={() => setShowSync(true)}>View sync status</button></div>
       <FloatingNotice message={note} error={false} dismiss={() => setN("")} />
       <form className="userform" onSubmit={reporter}>
         <input required name="name" placeholder="Reporter name" />
@@ -1691,21 +1700,14 @@ function IntegrationPanel() {
         />
         <button>Add reporter</button>
       </form>
-      {reporters.map((x) => (
-        <p className="sideitem" key={x._id}>
-          <b>{x.name}</b>
-          <small>
-            {x.email} · {x.active ? "Active" : "Inactive"}
-          </small>
-        </p>
-      ))}
-      <h3>Sync status</h3>
-      {jobs.map((x) => (
+      <div className="admin-table-scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Status</th></tr></thead><tbody>{reporters.slice((page - 1) * 10, page * 10).map((x) => <tr key={x._id}><td>{x.name}</td><td>{x.email}</td><td>{x.active ? "Active" : "Inactive"}</td></tr>)}</tbody></table></div>
+      <Pagination page={page} pages={Math.ceil(reporters.length / 10)} total={reporters.length} onPageChange={setPage} />
+      {showSync && <div className="admin-modal-backdrop" onMouseDown={() => setShowSync(false)}><div className="admin-modal" role="dialog" aria-modal="true" aria-label="Sync status" onMouseDown={(e) => e.stopPropagation()}><button className="admin-modal-close" aria-label="Close" onClick={() => setShowSync(false)}>×</button><h2>Sync status</h2><p>Recent Gmail ingestion activity</p>{jobs.length === 0 && <p>No sync activity yet.</p>}{jobs.map((x) => (
         <p className="sideitem" key={x._id}>
           <b>{x.status}</b>
           <small>{x.safeError || x.lastSuccessAt || "No detail"}</small>
         </p>
-      ))}
+      ))}</div></div>}
     </section>
   );
 }
