@@ -1636,24 +1636,244 @@ function StaffAccounts({ users, loading, onAdd, onManage }: {
   );
 }
 
+type StaffMember = StaffAccount & { desks?: (string | Desk)[] };
+type StaffAction = "Archive" | "Delete";
+
+function StaffDialog({ title, busy, onClose, children, confirm = false }: {
+  title: string;
+  busy: boolean;
+  onClose: () => void;
+  children: React.ReactNode;
+  confirm?: boolean;
+}) {
+  const ref = React.useRef<HTMLDialogElement>(null);
+  React.useLayoutEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+
+  return createPortal(
+    <dialog ref={ref} className="admin-modal-backdrop staff-layer role-admin"
+      aria-label={title} role={confirm ? "alertdialog" : "dialog"}
+      onCancel={event => { event.preventDefault(); event.stopPropagation(); if (!busy) onClose(); }}
+      onMouseDown={event => { if (!busy && event.target === event.currentTarget) onClose(); }}>
+      <div className="admin-modal staff-panel" data-confirm={confirm}>
+        {children}
+      </div>
+    </dialog>, document.body,
+  );
+}
+
+function staffValues(form: HTMLFormElement, desks: Desk[], manage: boolean) {
+  const fields = new FormData(form);
+  if (!manage) return validateStaff(fields, desks);
+
+  // Editing retains the existing PATCH rules and active flag.
+  const name = String(fields.get("name") || "").trim();
+  const email = String(fields.get("email") || "").trim();
+  const role = String(fields.get("role") || "");
+  const access = fields.getAll("desks");
+  const errors: StaffErrors = {};
+  if (name.length < 2) errors.name = "Enter at least two characters for the full name.";
+  if (!/^\S+@\S+\.\S+$/.test(email) || form.querySelector<HTMLInputElement>("[name=email]")?.validity.typeMismatch)
+    errors.email = "Enter a valid Google email, such as name@example.org.";
+  if (["editor", "layout"].includes(role) && !access.length)
+    errors.desks = "Select at least one editorial desk for this role.";
+  return { data: { name, email, role, active: fields.has("active"), desks: access }, errors };
+}
+
+function StaffEditor({ users, desks, person, onSelect, onClose, onSuccess }: {
+  users: StaffMember[];
+  desks: Desk[];
+  person?: StaffMember;
+  onSelect: (id: string) => void;
+  onClose: () => void;
+  onSuccess: (message: string) => void;
+}) {
+  const [role, setRole] = useState<Role>(person?.role ?? "editor");
+  const [errors, setErrors] = useState<StaffErrors>();
+  const [failure, setFailure] = useState("");
+  const [action, setAction] = useState<StaffAction>();
+  const [busy, setBusy] = useState(false);
+  const pending = React.useRef(false);
+  const duplicateEmail = React.useRef("");
+  const duplicateMessage = "A staff account already exists for this Google email.";
+  const validate = (form: HTMLFormElement) => {
+    const result = staffValues(form, desks, Boolean(person));
+    if (duplicateEmail.current && duplicateEmail.current === result.data.email.toLowerCase())
+      result.errors.email = duplicateMessage;
+    else duplicateEmail.current = "";
+    return result;
+  };
+  const title = person ? "Manage staff account" : "Add staff account";
+  const required = <span className="staff-required" aria-hidden="true">*</span>;
+  const needsDesk = role === "editor" || role === "layout";
+  const fieldProps = (key: keyof StaffErrors) => ({
+    "aria-invalid": Boolean(errors?.[key]),
+    "aria-describedby": errors?.[key] ? "staff-error-" + key : undefined,
+  });
+  const errorFor = (key: keyof StaffErrors) => errors?.[key] && (
+    <small className="staff-issue" id={"staff-error-" + key} role="alert">{errors[key]}</small>
+  );
+
+  const run = async (path: string, request: RequestInit, message: string, email?: string) => {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setFailure("");
+    try {
+      await api(path, request);
+      onSuccess(message);
+    } catch (error) {
+      const reason = error instanceof Error && error.message ? error.message : "Couldn’t update staff accounts. Please try again.";
+      if (email && reason === duplicateMessage) {
+        duplicateEmail.current = email.toLowerCase();
+        setErrors({ email: reason });
+        requestAnimationFrame(() => document.getElementById("staff-email")?.focus());
+      } else setFailure(reason);
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  };
+
+  const submit = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const result = validate(form);
+    setErrors(result.errors);
+    setFailure("");
+    const first = Object.keys(result.errors)[0];
+    if (first) {
+      requestAnimationFrame(() => form.querySelector<HTMLElement>(`[name="${first}"], #staff-${first}`)?.focus());
+      return;
+    }
+    void run(person ? "/users/" + person._id : "/users",
+      { method: person ? "PATCH" : "POST", body: JSON.stringify(result.data) },
+      person ? "Account access saved." : "Staff account provisioned.", result.data.email);
+  };
+
+  const cancelAction = () => { setAction(undefined); setFailure(""); };
+  const deleting = action === "Delete";
+  return (
+    <StaffDialog title={title} busy={busy} onClose={onClose}>
+      <div className="staff-heading">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+          <circle cx="9" cy="7" r="4" /><path d="M2 21v-2a6 6 0 0 1 6-6h2a6 6 0 0 1 4 1.5" />
+          <path d={person ? "M15 18l5-5 2 2-5 5-3 1z" : "M19 10v8m-4-4h8"} />
+        </svg>
+        <div>
+          <h2>{title}</h2>
+          <p>{person ? "Update profile details and newsroom access." : "Set up a staff profile and assign newsroom access."}</p>
+        </div>
+        <button type="button" aria-label="Close" disabled={busy} onClick={onClose}>×</button>
+      </div>
+      <form noValidate onSubmit={submit} aria-busy={busy}
+        onChange={event => {
+          setFailure("");
+          if (errors) setErrors(validate(event.currentTarget).errors);
+        }}>
+        <fieldset className="staff-fields" disabled={busy}>
+          {person && (
+            <div className="staff-profile">
+              <span aria-hidden="true">{initials(person.name).toUpperCase()}</span>
+              <label>Staff account
+                <select value={person._id} onChange={event => onSelect(event.target.value)}>
+                  {users.map(user => <option key={user._id} value={user._id}>{user.name} — {user.email}</option>)}
+                </select>
+              </label>
+              <span className="staff-badge" data-active={person.active}>{person.active ? "Active" : "Inactive"}</span>
+            </div>
+          )}
+          <h3>Personal information</h3>
+          <div className="staff-pair">
+            <label>Full name {required}
+              <input required name="name" defaultValue={person?.name} autoComplete="off" {...fieldProps("name")} />
+              {errorFor("name")}
+            </label>
+            <label>Google email {required}
+              <input required id="staff-email" name="email" type="email" defaultValue={person?.email} autoComplete="off" {...fieldProps("email")} />
+              {errorFor("email")}
+            </label>
+          </div>
+          <h3>Access and permissions</h3>
+          <div className={person ? "staff-pair" : undefined}>
+            <label>Account role {required}
+              <select required name="role" value={role} onChange={event => setRole(event.target.value as Role)} {...fieldProps("role")}>
+                {Object.entries(roleName).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+              {errorFor("role")}
+            </label>
+            {person && <label className="staff-check staff-active"><input type="checkbox" name="active" defaultChecked={person.active} />Active account</label>}
+          </div>
+          <fieldset id="staff-desks" tabIndex={-1} {...fieldProps("desks")}>
+            <legend>Editorial desks {needsDesk && required}</legend>
+            <p>{needsDesk ? "Select at least one desk for this role." : "Optional for this role."}</p>
+            <div className="staff-desks">
+              {desks.map(desk => (
+                <label key={desk._id} className="staff-check">
+                  <input name="desks" type="checkbox" value={desk._id}
+                    defaultChecked={person?.desks?.some(item => (typeof item === "string" ? item : item._id) === desk._id)} />
+                  {desk.name}
+                </label>
+              ))}
+            </div>
+            {!desks.length && <p>No editorial desks are available.</p>}
+            {errorFor("desks")}
+          </fieldset>
+          {person && (
+            <div className="staff-admin-actions">
+              <strong>Account actions</strong>
+              {(["Archive", "Delete"] as const).map(label => (
+                <button key={label} type="button" className={label === "Delete" ? "staff-delete" : "staff-archive"}
+                  onClick={() => { setFailure(""); setAction(label); }}>{label}</button>
+              ))}
+            </div>
+          )}
+        </fieldset>
+        {!action && failure && <div className="staff-failure" role="alert">{failure}</div>}
+        <div className="staff-footer">
+          <button type="button" disabled={busy} onClick={onClose}>Cancel</button>
+          <button type="submit" className="staff-primary" disabled={busy}>
+            {busy && !action ? (person ? "Saving…" : "Provisioning…") : (person ? "Save account access" : "Provision account")}
+          </button>
+        </div>
+      </form>
+      {person && action && (
+        <StaffDialog title={action + " staff account?"} confirm busy={busy} onClose={cancelAction}>
+          <h2>{action} staff account?</h2>
+          <p><strong>{person.name}</strong> ({person.email})</p>
+          <p>{deleting ? "Deleting this account is permanent. Archive it instead to keep its history." : "Archiving turns off newsroom access and keeps the account history."}</p>
+          {failure && <div className="staff-failure" role="alert">{failure}</div>}
+          <div className="staff-footer">
+            <button type="button" disabled={busy} onClick={cancelAction}>Cancel</button>
+            <button type="button" className={deleting ? "staff-danger" : "staff-primary"} disabled={busy}
+              onClick={() => void run("/users/" + person._id + (deleting ? "" : "/archive"),
+                { method: deleting ? "DELETE" : "POST" }, deleting ? "Staff account deleted." : "Staff account archived.")}>
+              {busy ? (deleting ? "Deleting…" : "Archiving…") : action + " account"}
+            </button>
+          </div>
+        </StaffDialog>
+      )}
+    </StaffDialog>
+  );
+}
+
 function Admin() {
   const [staffDialog, setStaffDialog] = useState<"add" | "manage" | null>(null);
-  const [staffErrors, setStaffErrors] = useState<StaffErrors | null>(null);
-  const [duplicateEmail, setDuplicateEmail] = useState("");
-  const [provisioning, setProvisioning] = useState(false);
-  const [users, setU] = useState<any[]>([]),
+  const [users, setU] = useState<StaffMember[]>([]),
     [desks, setD] = useState<Desk[]>([]),
     [id, setId] = useState(""),
     [note, setN] = useState(""),
-    [loading, setLoading] = useState(true),
-    [accountAction, setAccountAction] = useState<{ path: string; method: string; action: string }>();
+    [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const load = async () => {
     setLoading(true);
     setLoadFailed(false);
     try {
       const [people, availableDesks] = await Promise.all([
-        api<any[]>("/people"),
+        api<StaffMember[]>("/people"),
         api<Desk[]>("/desks"),
       ]);
       setU(people);
@@ -1667,65 +1887,6 @@ function Admin() {
   };
   useEffect(load, []);
   const person = users.find((x) => x._id === id);
-  const save = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (!person) return;
-    const f = new FormData(e.currentTarget);
-    const name = String(f.get("name") || "").trim(), email = String(f.get("email") || "").trim(), role = String(f.get("role") || ""), access = f.getAll("desks");
-    if (name.length < 2 || !/^\S+@\S+\.\S+$/.test(email)) return setN("Enter a valid full name and Google email.");
-    if (["editor", "layout"].includes(role) && !access.length) return setN("Editors and layout artists must have at least one permitted desk.");
-    try { await api("/users/" + id, { method: "PATCH", body: JSON.stringify({ name, email, role, active: f.get("active") === "on", desks: access }) }); setN("Account access saved. Desk assignments take effect immediately."); load() } catch (error) { setN(error instanceof Error ? error.message : "Account access could not be saved.") }
-  };
-  const fieldProps = (key: keyof StaffErrors) => ({
-    "aria-invalid": Boolean(staffErrors?.[key]),
-    "aria-describedby": staffErrors?.[key] ? `staff-${key}-error` : undefined,
-  });
-  const fieldError = (key: keyof StaffErrors) => staffErrors?.[key] && (
-    <small role="alert" className="staff-error" id={`staff-${key}-error`}>
-      {staffErrors[key]}
-    </small>
-  );
-  const duplicateMessage = "A staff account already exists for this Google email.";
-  const revalidate = (e: React.FormEvent<HTMLFormElement>) => {
-    if (!staffErrors) return;
-    const { data, errors } = validateStaff(new FormData(e.currentTarget), desks);
-    if (duplicateEmail && data.email.toLowerCase() === duplicateEmail)
-      errors.email = duplicateMessage;
-    else setDuplicateEmail("");
-    setStaffErrors(errors);
-  };
-  const provision = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (provisioning) return;
-    const form = e.currentTarget;
-    const { data, errors } = validateStaff(new FormData(form), desks);
-    setN("");
-    setStaffErrors(errors);
-    if (Object.keys(errors).length) return;
-    setProvisioning(true);
-    try {
-      await api("/users", { method: "POST", body: JSON.stringify(data) });
-      setN("Staff account provisioned.");
-      form.reset();
-      setStaffDialog(null);
-      setStaffErrors(null);
-      setDuplicateEmail("");
-      load();
-    } catch (error) {
-      if (error instanceof Error && error.message === duplicateMessage) {
-        setDuplicateEmail(data.email.toLowerCase());
-        setStaffErrors({ email: duplicateMessage });
-      } else {
-        setN(error instanceof Error ? error.message : "Account could not be provisioned.");
-      }
-    } finally {
-      setProvisioning(false);
-    }
-  };
-  const life = async () => {
-    if (!accountAction) return;
-    try { await api(accountAction.path, { method: accountAction.method }); setN("Account action completed."); setId(""); load() } catch (error) { setN(error instanceof Error ? error.message : "Account action could not be completed.") } finally { setAccountAction(undefined); }
-  };
   return (
     <>
       {loadFailed ? (
@@ -1735,7 +1896,7 @@ function Admin() {
       ) : (
         <AccountOverview users={loading ? undefined : users} />
       )}
-      <FloatingNotice message={note} error={!/^(Account access saved|Staff account provisioned|Account action completed)/.test(note)} dismiss={() => setN("")} />
+      <FloatingNotice message={note} error={false} dismiss={() => setN("")} />
       {!loadFailed && (
         <StaffAccounts
           users={users}
@@ -1749,109 +1910,16 @@ function Admin() {
       )}
       <IntegrationPanel />
       {staffDialog && (
-        <AdminModal
-          title={staffDialog === "add" ? "Add staff account" : "Manage staff account"}
-          onClose={() => setStaffDialog(null)}
-        >
-          <div className="account-grid">
-        {staffDialog === "manage" &&
-        <section className="admin-card">
-          <h2>Manage staff account</h2>
-          <select value={id} onChange={(e) => setId(e.target.value)}>
-            {users.map((x) => (
-              <option value={x._id} key={x._id}>
-                {x.name} — {x.email}
-              </option>
-            ))}
-          </select>
-          {person && (
-            <form className="userform" key={id} onSubmit={save}>
-              <input name="name" defaultValue={person.name} />
-              <input name="email" type="email" defaultValue={person.email} />
-              <select name="role" defaultValue={person.role}>
-                {Object.entries(roleName).map(([key, label]) => (
-                  <option key={key} value={key}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-              <fieldset>
-                <legend>Permitted desks</legend>
-                {desks.map((d) => (
-                  <label key={d._id}>
-                    <input
-                      name="desks"
-                      type="checkbox"
-                      value={d._id}
-                      defaultChecked={person.desks?.some(
-                        (x: any) => String(x._id || x) === d._id,
-                      )}
-                    />
-                    {d.name}
-                  </label>
-                ))}
-              </fieldset>
-              <label>
-                <input
-                  name="active"
-                  type="checkbox"
-                  defaultChecked={person.active}
-                />{" "}
-                Active account
-              </label>
-              <button>Save account access</button>
-            </form>
-          )}
-          <div className="account-actions">
-            <button onClick={() => id && setAccountAction({ path: "/users/" + id + "/archive", method: "POST", action: "Archive" })}>
-              Archive
-            </button>
-            <button onClick={() => id && setAccountAction({ path: "/users/" + id, method: "DELETE", action: "Delete" })}>
-              Delete
-            </button>
-          </div>
-        </section>}
-        {staffDialog === "add" &&
-        <section className="admin-card">
-          <h2>Add staff account</h2>
-          <form className="userform" noValidate onChange={revalidate} onSubmit={provision}>
-            <input required name="name" placeholder="Full name" aria-label="Full name"
-              disabled={provisioning} {...fieldProps("name")} />
-            {fieldError("name")}
-            <input
-              required
-              name="email"
-              type="email"
-              placeholder="Google email"
-              aria-label="Google email"
-              disabled={provisioning}
-              {...fieldProps("email")}
-            />
-            {fieldError("email")}
-            <select required name="role" aria-label="Account role" disabled={provisioning} {...fieldProps("role")}>
-              <option value="editor">Editor</option>
-              <option value="layout">Layout artist</option>
-              <option value="management">Management</option>
-              <option value="admin">MIS administrator</option>
-            </select>
-            {fieldError("role")}
-            <fieldset disabled={provisioning} {...fieldProps("desks")}>
-              <legend>Initial desk access</legend>
-              {desks.map((d) => (
-                <label key={d._id}>
-                  <input name="desks" type="checkbox" value={d._id} />
-                  {d.name}
-                </label>
-              ))}
-            </fieldset>
-            {fieldError("desks")}
-            <button disabled={provisioning}>Provision account</button>
-          </form>
-        </section>}
-          </div>
-        </AdminModal>
+        <StaffEditor key={staffDialog === "manage" ? id : "add"}
+          users={users} desks={desks} person={staffDialog === "manage" ? person : undefined}
+          onSelect={setId} onClose={() => setStaffDialog(null)}
+          onSuccess={message => {
+            setStaffDialog(null);
+            setN(message);
+            void load();
+          }}
+        />
       )}
-      {accountAction && <ConfirmDialog title={`${accountAction.action} this staff account?`} detail="This may immediately remove the person's access to MBI Newsroom. You can archive an account instead of deleting its history." confirmLabel={accountAction.action} danger onCancel={() => setAccountAction(undefined)} onConfirm={life} />}
     </>
   );
 }
