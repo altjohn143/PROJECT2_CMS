@@ -606,44 +606,80 @@ function Dashboard({ u }: { u: Person }) {
   );
 }
 function Submissions({ archived = false }: { archived?: boolean }) {
-  const [rows, setRows] = useState<Story[]>([]),
-    [q, setQ] = useState(""),
-    [stage, setStage] = useState(""),
-    [loading, setLoading] = useState(true),
-    [page, setPage] = useState(1),
-    [meta, setMeta] = useState({ total: 0, pages: 0 });
-  const load = (nextPage = page) => {
+  const [rows, setRows] = useState<Story[]>([]);
+  const [draft, setDraft] = useState("");
+  const [filters, setFilters] = useState({ q: "", stage: "", page: 1 });
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [meta, setMeta] = useState({ total: 0, pages: 0, page: 1 });
+  const { q, stage, page } = filters;
+
+  useEffect(() => {
+    let active = true;
     setLoading(true);
-    return api<{ items: Story[]; total: number; page: number; pages: number }>(
-      "/stories?limit=15&page=" + nextPage +
-        (q ? "&q=" + encodeURIComponent(q) : "") +
-        (archived ? "&stage=" + encodeURIComponent("Published / Archived") : stage ? "&stage=" + encodeURIComponent(stage) : "&excludePublished=true"),
-    ).then((r) => { setRows(r.items); setPage(r.page); setMeta({ total: r.total, pages: r.pages }); }).finally(() => setLoading(false));
+    setFailed(false);
+    const params = new URLSearchParams({ limit: "15", page: String(page) });
+    if (q) params.set("q", q);
+    if (archived) params.set("stage", "Published / Archived");
+    else if (stage) params.set("stage", stage);
+    else params.set("excludePublished", "true");
+    api<{ items: Story[]; total: number; page: number; pages: number }>(
+      "/stories?" + params,
+    ).then((result) => {
+      if (!active) return;
+      setRows(result.items);
+      setMeta({ total: result.total, pages: result.pages, page: result.page });
+    }).catch(() => {
+      if (active) setFailed(true);
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [filters, archived]);
+
+  const clearFilters = () => {
+    setDraft("");
+    setFilters({ q: "", stage: "", page: 1 });
   };
-  useEffect(() => { load(1); }, [stage]);
-  if (loading) return <NewsroomSkeleton />;
   return (
     <>
-      <section className="pagehead">
+      <section className="pagehead inbox-head">
         <div>
           <p>{archived ? "Completed stories" : "Submission desk"}</p>
           <h1>{archived ? "Published / Archived" : "Incoming stories"}</h1>
         </div>
-        <div className="filterbar">
+        <form className="filterbar" role="search" onSubmit={(event) => {
+          event.preventDefault();
+          setFilters({ q: draft.trim(), stage, page: 1 });
+        }}>
           <input
-            placeholder="Search"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && load(1)}
+            type="search"
+            placeholder="Search stories"
+            aria-label="Search stories"
+            value={draft}
+            onChange={(event) => {
+              const value = event.target.value;
+              setDraft(value);
+              if (!value.trim() && q) setFilters({ q: "", stage, page: 1 });
+            }}
           />
-          {!archived && <select value={stage} onChange={(e) => setStage(e.target.value)}>
+          {!archived && <select aria-label="Workflow stage" value={stage} onChange={(event) =>
+            setFilters({ q: draft.trim(), stage: event.target.value, page: 1 })
+          }>
             <option value="">All stages</option>
-            {stages.filter((x) => x !== "Published / Archived").map((x) => (
-              <option key={x}>{x}</option>
-            ))}
+            {stages.filter((x) => x !== "Published / Archived").map((x) => <option key={x}>{x}</option>)}
           </select>}
-        </div>
+          <button type="button" disabled={!draft && !stage && !q} onClick={clearFilters}>
+            Clear filters
+          </button>
+        </form>
       </section>
+      {loading ? <p className="empty-state" role="status">Loading stories…</p> :
+        failed ? <p className="empty-state" role="alert">
+          Couldn’t load stories. <button className="admin-table-link" onClick={() => setFilters({ ...filters })}>Try again</button>
+        </p> : !rows.length ? <p className="empty-state" role="status">
+          {q || stage ? "No stories match. Clear filters to see all stories in this view." : archived ? "No archived stories yet." : "No incoming stories yet."}
+        </p> : <>
       <div className="table">
         <div className="thead">
           <span>Story</span>
@@ -665,8 +701,8 @@ function Submissions({ archived = false }: { archived?: boolean }) {
           </Link>
         ))}
       </div>
-      {!rows.length && <p className="empty-state">No stories match this inbox view.</p>}
-      <Pagination {...meta} page={page} onPageChange={load} />
+      <Pagination {...meta} onPageChange={(page) => setFilters({ ...filters, page })} />
+      </>}
     </>
   );
 }
