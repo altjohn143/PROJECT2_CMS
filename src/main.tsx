@@ -519,6 +519,23 @@ function Pagination({ page, pages, total, onPageChange }: { page: number; pages:
   if (!total) return null;
   return <nav className="pagination" aria-label="Results pages"><span>{total} item{total === 1 ? "" : "s"} · Page {page} of {Math.max(pages, 1)}</span><div><button disabled={page <= 1} onClick={() => onPageChange(page - 1)}>Previous</button><button disabled={page >= pages} onClick={() => onPageChange(page + 1)}>Next</button></div></nav>;
 }
+function AdminModal({ title, onClose, children }: {
+  title: string;
+  onClose: () => void;
+  children: React.ReactNode;
+}) {
+  return createPortal(
+    <div className="admin-modal-backdrop role-shell role-admin" onMouseDown={onClose}>
+      <div className="admin-modal" role="dialog" aria-modal="true" aria-label={title}
+        onMouseDown={(event) => event.stopPropagation()}>
+        <button type="button" className="admin-modal-close" aria-label="Close" onClick={onClose}>×</button>
+        {children}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 function ConfirmDialog({ title, detail, confirmLabel, danger = false, onCancel, onConfirm }: { title: string; detail: string; confirmLabel: string; danger?: boolean; onCancel: () => void; onConfirm: () => void | Promise<void> }) {
   return createPortal(<div className="confirm-backdrop" role="presentation" onMouseDown={onCancel}><section className="confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-detail" onMouseDown={(event) => event.stopPropagation()}><p className="confirm-kicker">Please confirm</p><h2 id="confirm-title">{title}</h2><p id="confirm-detail">{detail}</p><div className="confirm-actions"><button type="button" className="confirm-cancel" onClick={onCancel}>Keep working</button><button type="button" className={danger ? "confirm-danger" : "confirm-accept"} onClick={onConfirm}>{confirmLabel}</button></div></section></div>, document.body);
 }
@@ -1731,7 +1748,12 @@ function Admin() {
         />
       )}
       <IntegrationPanel />
-      {staffDialog && <div className="admin-modal-backdrop" onMouseDown={() => setStaffDialog(null)}><div className="admin-modal" role="dialog" aria-modal="true" aria-label={staffDialog === "add" ? "Add staff account" : "Manage staff account"} onMouseDown={(e) => e.stopPropagation()}><button className="admin-modal-close" aria-label="Close" onClick={() => setStaffDialog(null)}>×</button><div className="account-grid">
+      {staffDialog && (
+        <AdminModal
+          title={staffDialog === "add" ? "Add staff account" : "Manage staff account"}
+          onClose={() => setStaffDialog(null)}
+        >
+          <div className="account-grid">
         {staffDialog === "manage" &&
         <section className="admin-card">
           <h2>Manage staff account</h2>
@@ -1826,7 +1848,9 @@ function Admin() {
             <button disabled={provisioning}>Provision account</button>
           </form>
         </section>}
-      </div></div></div>}
+          </div>
+        </AdminModal>
+      )}
       {accountAction && <ConfirmDialog title={`${accountAction.action} this staff account?`} detail="This may immediately remove the person's access to MBI Newsroom. You can archive an account instead of deleting its history." confirmLabel={accountAction.action} danger onCancel={() => setAccountAction(undefined)} onConfirm={life} />}
     </>
   );
@@ -1874,12 +1898,16 @@ function IntegrationPanel() {
       </form>
       <div className="admin-table-scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Status</th></tr></thead><tbody>{reporters.slice((page - 1) * 10, page * 10).map((x) => <tr key={x._id}><td>{x.name}</td><td>{x.email}</td><td>{x.active ? "Active" : "Inactive"}</td></tr>)}</tbody></table></div>
       <Pagination page={page} pages={Math.ceil(reporters.length / 10)} total={reporters.length} onPageChange={setPage} />
-      {showSync && <div className="admin-modal-backdrop" onMouseDown={() => setShowSync(false)}><div className="admin-modal" role="dialog" aria-modal="true" aria-label="Sync status" onMouseDown={(e) => e.stopPropagation()}><button className="admin-modal-close" aria-label="Close" onClick={() => setShowSync(false)}>×</button><h2>Sync status</h2><p>Recent Gmail ingestion activity</p>{jobs.length === 0 && <p>No sync activity yet.</p>}{jobs.map((x) => (
+      {showSync && (
+        <AdminModal title="Sync status" onClose={() => setShowSync(false)}>
+          <h2>Sync status</h2><p>Recent Gmail ingestion activity</p>{jobs.length === 0 && <p>No sync activity yet.</p>}{jobs.map((x) => (
         <p className="sideitem" key={x._id}>
           <b>{x.status}</b>
           <small>{x.safeError || x.lastSuccessAt || "No detail"}</small>
         </p>
-      ))}</div></div>}
+      ))}
+        </AdminModal>
+      )}
     </section>
   );
 }
