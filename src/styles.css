@@ -490,8 +490,17 @@ dialog.staff-layer {
   font-weight: 600;
 }
 .inbox-head .filterbar button:disabled { opacity: .55; cursor: default; }
-.inbox-head .filterbar button:hover:enabled { background: var(--role-tint); }
+.inbox-head .filterbar button[type="button"]:hover:enabled { background: var(--role-tint); }
 @media (max-width: 780px) {
   .inbox-head .filterbar input { width: 100%; }
   .inbox-head .filterbar select { max-width: 100%; flex: 1; }
+}
+.inbox-head .filterbar button[type="submit"] {
+  background: var(--role-accent);
+  border-color: var(--role-accent);
+  color: white;
+}
+.inbox-head .filterbar button[type="submit"]:hover { filter: brightness(.9); }
+@media (max-width: 780px) {
+  .inbox-head .filterbar select { flex-basis: 100%; }
 }

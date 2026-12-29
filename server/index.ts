@@ -2,7 +2,8 @@ import "dotenv/config";
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
-import rateLimit from "express-rate-limit";
+import { storySearchConditions } from "./storySearch.js";
+import { rateLimit } from "express-rate-limit";
 import cookieParser from "cookie-parser";
 import { z } from "zod";
 import mongoose from "mongoose";
@@ -468,11 +469,7 @@ app.get(
     if (b.stage) f.stage = b.stage;
     else if (b.excludePublished === "true") f.stage = { $ne: "Published / Archived" };
     if (b.desk) f.desk = b.desk;
-    if (b.q)
-      f.$or = [
-        { headline: { $regex: b.q, $options: "i" } },
-        { "reporter.name": { $regex: b.q, $options: "i" } },
-      ];
+    if (b.q?.trim()) f.$or = storySearchConditions(b.q);
     if (q.staff!.role === "layout") f.layoutArtist = q.staff!.id;
     if (q.staff!.role === "editor") f.desk = { $in: q.staff!.desks };
     const [items, total] = await Promise.all([

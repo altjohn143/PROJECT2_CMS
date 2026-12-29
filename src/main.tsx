@@ -654,8 +654,9 @@ function Submissions({ archived = false }: { archived?: boolean }) {
         }}>
           <input
             type="search"
-            placeholder="Search stories"
-            aria-label="Search stories"
+            placeholder="Story ID, headline or reporter"
+            aria-label="Search by story ID, headline or reporter"
+            maxLength={120}
             value={draft}
             onChange={(event) => {
               const value = event.target.value;
@@ -669,6 +670,7 @@ function Submissions({ archived = false }: { archived?: boolean }) {
             <option value="">All stages</option>
             {stages.filter((x) => x !== "Published / Archived").map((x) => <option key={x}>{x}</option>)}
           </select>}
+          <button type="submit">Search</button>
           <button type="button" disabled={!draft && !stage && !q} onClick={clearFilters}>
             Clear filters
           </button>
