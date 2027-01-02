@@ -273,7 +273,6 @@ main.skeleton-login{max-width:none!important;margin:0!important;padding:clamp(35
   .staff-footer button { padding: 10px 8px; }
 }
 
-<<<<<<< HEAD
 .story-tags .tag-entry{flex-wrap:nowrap}
 .story-tags .tag-entry input{flex:1}
 .story-tags .tag-entry button{width:auto;padding:6px 12px}
@@ -282,7 +281,7 @@ main.skeleton-login{max-width:none!important;margin:0!important;padding:clamp(35
 .story-tags button.tag-option:hover:enabled,.story-tags button.tag-option:focus-visible{color:var(--role-accent);border-color:currentColor}
 .story-tags button:disabled{opacity:.55;cursor:default}
 .story-tags small[role=alert]{color:#a02d26}
-=======
+
 /* Keep the document at its current scroll offset until the last portal closes. */
 html:has(body > :is(.admin-modal-backdrop, .confirm-backdrop)) {
   overflow: hidden;
@@ -514,4 +513,3 @@ dialog.staff-layer {
 @media (max-width: 780px) {
   .inbox-head .filterbar select { flex-basis: 100%; }
 }
->>>>>>> ae24b00ca64872a35e39b8453bd5e70234780728
