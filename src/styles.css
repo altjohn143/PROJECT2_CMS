@@ -524,3 +524,15 @@ dialog.staff-layer {
 .username-setup :is(h2,p) {margin:0}
 .username-setup input {display:block;width:100%;margin-top:6px;border:1px solid #91a3ad;padding:10px;border-radius:6px}
 .username-setup [role=alert] {color:#a02d26}
+.username-setup button.save-username:disabled {
+  background:#e5ebef; border-color:#d5dfe5; color:#536675; opacity:1; cursor:not-allowed;
+}
+.username-setup button.save-username:enabled {
+  background:#087358; border-color:#07664f; color:white;
+  box-shadow:0 0 0 3px #14b88924,0 3px 16px #05966955;
+}
+.username-setup button.save-username:enabled:hover {background:#065d48}
+.username-setup button.save-username:focus-visible {outline:3px solid #064d3b;outline-offset:4px}
+@media (prefers-reduced-motion:no-preference) {
+  .username-setup button.save-username {transition:background-color .18s,box-shadow .18s,color .18s}
+}

@@ -390,6 +390,7 @@ function Notifications() {
 }
 function ChooseUsername({user, done, logout}: {user:Person; done:(u:Person)=>void; logout:()=>void}) {
   const [error,setError]=useState("");
+  const [valid,setValid]=useState(false);
   const [busy,setBusy]=useState(false);
   return <div className="admin-modal-backdrop">
     <form className="admin-modal staff-panel username-setup" role="dialog" aria-modal="true" aria-labelledby="choose-title"
@@ -406,10 +407,11 @@ function ChooseUsername({user, done, logout}: {user:Person; done:(u:Person)=>voi
       <h2 id="choose-title">Choose your username</h2>
       <p>Signed in as {user.email}. You’ll keep using Google to sign in.</p>
       <label>Username<input autoFocus required name="username" autoComplete="username"
+        disabled={busy} onChange={e=>{setValid(e.currentTarget.validity.valid);setError("")}}
         pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,29}" maxLength={30} aria-describedby="username-help"/></label>
       <p id="username-help">Use 3–30 letters, numbers, dots, underscores or hyphens. Start with a letter or number. Your username is saved in lowercase.</p>
       {error && <p role="alert">{error}</p>}
-      <div><button disabled={busy}>Save username</button> <button type="button" disabled={busy} onClick={logout}>Sign out</button></div>
+      <div><button className="save-username" type="submit" disabled={busy || !valid}>{busy ? "Saving…" : "Save username"}</button> <button type="button" disabled={busy} onClick={logout}>Sign out</button></div>
     </form>
   </div>;
 }
