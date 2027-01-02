@@ -1,3 +1,4 @@
+import { hasFullAccess } from "./access";
 import { validateStaff, type StaffErrors } from "./staffValidation";
 import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -28,7 +29,7 @@ const useEffect = (
     const result = effect();
     return typeof result === "function" ? result : undefined;
   }, deps);
-type Role = "editor" | "layout" | "management" | "admin";
+type Role = "editor" | "layout" | "executive" | "admin";
 type Stage =
   | "Received"
   | "Pending Desk Assignment"
@@ -46,6 +47,7 @@ type Stage =
   | "Rejected"
   | "Withdrawn";
 type Person = {
+  username?: string;
   id: string;
   name: string;
   email?: string;
@@ -161,7 +163,7 @@ const boardStages: Stage[] = [
 const roleName: Record<Role, string> = {
   editor: "Editor",
   layout: "Layout artist",
-  management: "Management",
+  executive: "Executive",
   admin: "MIS administrator",
 };
 // Keep the session cookie first-party through the Vercel rewrite.
@@ -359,6 +361,32 @@ function Notifications() {
     </section>}
   </div>;
 }
+function ChooseUsername({user, done, logout}: {user:Person; done:(u:Person)=>void; logout:()=>void}) {
+  const [error,setError]=useState("");
+  const [busy,setBusy]=useState(false);
+  return <div className="admin-modal-backdrop">
+    <form className="admin-modal staff-panel username-setup" role="dialog" aria-modal="true" aria-labelledby="choose-title"
+      style={{maxWidth:440,padding:28}} onSubmit={async e=>{
+        e.preventDefault();
+        const username=new FormData(e.currentTarget).get("username");
+        setBusy(true);
+        try {
+          const saved=await api<{username:string}>("/auth/username",{method:"POST",body:JSON.stringify({username})});
+          done({...user,username:saved.username});
+        } catch(e){setError((e as Error).message);}
+        finally {setBusy(false);}
+      }}>
+      <h2 id="choose-title">Choose your username</h2>
+      <p>Signed in as {user.email}. You’ll keep using Google to sign in.</p>
+      <label>Username<input autoFocus required name="username" autoComplete="username"
+        pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,29}" maxLength={30} aria-describedby="username-help"/></label>
+      <p id="username-help">Use 3–30 letters, numbers, dots, underscores or hyphens. Start with a letter or number. Your username is saved in lowercase.</p>
+      {error && <p role="alert">{error}</p>}
+      <div><button disabled={busy}>Save username</button> <button type="button" disabled={busy} onClick={logout}>Sign out</button></div>
+    </form>
+  </div>;
+}
+
 function Shell() {
   const [u, setU] = useState<Person>();
   const [sessionChecked, setSessionChecked] = useState(false);
@@ -432,6 +460,7 @@ function Shell() {
       clearWorkspace();
     }
   };
+  if (!u.username) return <ChooseUsername user={u} done={setU} logout={out}/>;
   const links =
     u.role === "editor"
       ? [
@@ -440,13 +469,10 @@ function Shell() {
         ]
       : u.role === "layout"
         ? [["Layout workspace", "/layout"]]
-        : u.role === "management"
-          ? [
+        : [
+              ["Submissions", "/submissions"],
               ["Workflow", "/board"],
-              ["Reports", "/reports"],
-            ]
-          : [
-              ["Workflow", "/board"],
+              ["Layout workspace", "/layout"],
               ["Reports", "/reports"],
               ["MIS admin", "/admin"],
             ];
@@ -464,7 +490,7 @@ function Shell() {
           Sign out
         </button>
         <span className="role-indicator">{roleName[u.role]}</span>
-        <div className="avatar">{u.initials}</div>
+        <div className="avatar" title={"@"+u.username}>{u.initials}</div>
       </header>
       <div className="mail-app">
         <aside className="mail-sidebar" aria-label="Newsroom navigation">
@@ -477,7 +503,7 @@ function Shell() {
               </Link>
             ))}
           </nav>
-          {u.desks?.length ? <p className="mail-sidebar-note">Access is limited to your assigned editorial desks.</p> : null}
+          {hasFullAccess(u.role) ? <p className="mail-sidebar-note">Full access across all desks.</p> : u.desks?.length ? <p className="mail-sidebar-note">Access is limited to your assigned editorial desks.</p> : null}
         </aside>
         <main className="workspace-main">
           <Routes key={u.id}>
@@ -500,7 +526,7 @@ function Shell() {
           <Route
             path="/reports"
             element={
-              ["management", "admin"].includes(u.role) ? (
+              hasFullAccess(u.role) ? (
                 <Reports />
               ) : (
                 <Navigate to="/" />
@@ -509,9 +535,9 @@ function Shell() {
           />
           <Route
             path="/admin"
-            element={u.role === "admin" ? <Admin /> : <Navigate to="/" />}
+            element={hasFullAccess(u.role) ? <Admin /> : <Navigate to="/" />}
           />
-          {u.role !== "layout" && <Route path="/scrubber" element={<DictionaryPage api={api} admin={u.role === "admin"} />} />}
+          {u.role !== "layout" && <Route path="/scrubber" element={<DictionaryPage api={api} admin={hasFullAccess(u.role)} />} />}
           <Route path="/settings" element={<Settings u={u} />} />
           <Route path="*" element={<Navigate to="/" />} />
           </Routes>
@@ -780,7 +806,8 @@ const suggestedTags = [
   "Breaking News", "Digital Edition", "Done Layout", "For Online Posting", "For Print Only",
 ];
 
-function StoryTags({ story, role, update, readOnly = false }: {
+function StoryTags({ story, role, update, readOnly = false, inQueue = false }: {
+  inQueue?: boolean;
   readOnly?: boolean;
   story: Story;
   role: Role;
@@ -790,14 +817,14 @@ function StoryTags({ story, role, update, readOnly = false }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const tags = story.labels || [];
-  const editable = !readOnly && (role === "editor" || role === "layout");
+  const editable = !readOnly && (role === "editor" || hasFullAccess(role) || role === "layout");
   const has = (name: string) => tags.some(tag => tag.toLowerCase() === name.toLowerCase());
   const full = tags.length >= 12;
 
   async function change(labels: string[], clear = false) {
     setError("");
     try {
-      if (role === "layout") {
+      if (inQueue || role === "layout") {
         setBusy(true);
         const saved = await api<Story>("/stories/" + story.id, {
           method: "PATCH",
@@ -838,7 +865,7 @@ function StoryTags({ story, role, update, readOnly = false }: {
         <button className="tag-option" type="button" key={tag} disabled={busy || full}
           onClick={() => change([...tags, tag])}>+ {tag}</button>)}</div>
       <small role="status">{full && "Remove a tag to add another. "}
-        {busy ? "Saving tags…" : role === "layout" ? "Tags save automatically." : "Select Save version to save tags."}
+        {busy ? "Saving tags…" : inQueue || role === "layout" ? "Tags save automatically." : "Select Save version to save tags."}
       </small>
       {error && <small role="alert">{error}</small>}
     </>}
@@ -846,6 +873,7 @@ function StoryTags({ story, role, update, readOnly = false }: {
 }
 
 function StoryPage({ u }: { u: Person }) {
+  const canEdit = u.role === "editor" || hasFullAccess(u.role);
   const { id } = useParams();
   const [s, setS] = useState<Story>(),
     [people, setP] = useState<Staff[]>([]),
@@ -868,7 +896,7 @@ function StoryPage({ u }: { u: Person }) {
   const ed = useEditor({
     extensions: [StarterKit, NewspaperPage, Highlights],
     content: "<p></p>",
-    editable: u.role === "editor",
+    editable: canEdit,
     editorProps: { attributes: { class: "tiptap-content" } },
   });
   const load = () => {
@@ -877,12 +905,12 @@ function StoryPage({ u }: { u: Person }) {
       // A route change can destroy Tiptap while this request is in flight.
       if (ed && !ed.isDestroyed && !ed.isFocused) ed.commands.setContent(x.body || "<p></p>");
     });
-    if (u.role === "editor" && s?.deskId)
+    if (canEdit && s?.deskId)
       api<Staff[]>("/assignees?desk=" + encodeURIComponent(s.deskId))
         .then(setP)
         .catch(() => setP([]));
     else setP([]);
-    if (["editor", "management"].includes(u.role) && id) api<Output[]>(`/stories/${id}/layout-outputs`).then(setReviewOutputs).catch(() => setReviewOutputs([]));
+    if (canEdit && id) api<Output[]>(`/stories/${id}/layout-outputs`).then(setReviewOutputs).catch(() => setReviewOutputs([]));
   };
   useEffect(load, [id, ed, s?.deskId]);
   const save = async (auto = false, handoff = false, review?: {html:string; corrections:Rule[]; version:number}) => {
@@ -953,7 +981,7 @@ function StoryPage({ u }: { u: Person }) {
   useEffect(() => {
     if (!ed || !s) return;
     const t = window.setTimeout(() => {
-      if (ed.getHTML() !== s.body && u.role === "editor") save(true);
+      if (ed.getHTML() !== s.body && canEdit) save(true);
     }, 1500);
     return () => clearTimeout(t);
   }, [ed?.getHTML(), s?.id, s?.body, s?.versions]);
@@ -1005,14 +1033,14 @@ function StoryPage({ u }: { u: Person }) {
             id="story-kicker"
             aria-label="Kicker"
             className="kicker-input"
-            disabled={u.role !== "editor"}
+            disabled={!canEdit}
             onChange={(e) => setS({ ...s, kicker: e.target.value })}
             placeholder="Kicker / section label"
             value={s.kicker}
           />
           <input
             className="headline-input"
-            disabled={u.role !== "editor"}
+            disabled={!canEdit}
             value={s.headline}
             onChange={(e) => setS({ ...s, headline: e.target.value })}
           />
@@ -1021,7 +1049,7 @@ function StoryPage({ u }: { u: Person }) {
             id="story-deck"
             aria-label="Deck"
             className="deck-input"
-            disabled={u.role !== "editor"}
+            disabled={!canEdit}
             onChange={(e) => setS({ ...s, deck: e.target.value })}
             placeholder="Dropper / deck: a short standfirst for the story"
             value={s.deck}
@@ -1029,7 +1057,7 @@ function StoryPage({ u }: { u: Person }) {
           <input
             aria-label="Byline"
             className="byline-input"
-            disabled={u.role !== "editor"}
+            disabled={!canEdit}
             onChange={(e) => setS({ ...s, byline: e.target.value })}
             placeholder="Byline"
             value={s.byline}
@@ -1039,20 +1067,20 @@ function StoryPage({ u }: { u: Person }) {
           </p>
         </div>
         <div className="story-actions">
-          {u.role === "editor" && (
+          {canEdit && (
             <button disabled={manualSaving} onClick={() => save()}>{manualSaving ? "Saving…" : "Save version"}</button>
           )}
-          {u.role === "editor" && s.layoutArtistId && ["Received", "Pending Desk Assignment", "Desk Review", "Under Editing", "Resubmitted / Under Review", "Editorially Approved"].includes(s.stage) && <button disabled={manualSaving} onClick={() => setConfirmAction("handoff")}>Save and send to layout</button>}
+          {canEdit && s.layoutArtistId && ["Received", "Pending Desk Assignment", "Desk Review", "Under Editing", "Resubmitted / Under Review", "Editorially Approved"].includes(s.stage) && <button disabled={manualSaving} onClick={() => setConfirmAction("handoff")}>Save and send to layout</button>}
           {u.role !== "layout" && <Link className="workflow-link" to="/board">Open workflow board <span aria-hidden="true">→</span></Link>}
         </div>
       </section>
-      {["editor", "management"].includes(u.role) && ["Layout Submitted", "Final Review", "Ready for Publication"].includes(s.stage) && <section className="workflow-review"><h2>Layout review and publication</h2>{s.stage === "Ready for Publication" ? <><p>Confirm that the story has been published before marking it as published and archived.</p><button onClick={() => setConfirmAction("publish")}>Mark as published</button></> : <>{reviewOutputs[0] ? <><p>Latest {reviewOutputs[0].kind}: <a href={`https://drive.google.com/file/d/${encodeURIComponent(reviewOutputs[0].driveId)}/view`} target="_blank" rel="noreferrer">{reviewOutputs[0].name} ↗</a></p><label htmlFor="layout-review-note">Changes needed (required when requesting changes)</label><textarea id="layout-review-note" value={reviewNote} onChange={(e) => setReviewNote(e.target.value)} placeholder="Describe what the layout artist should change" /><div><button onClick={() => setConfirmAction("approve")}>{reviewOutputs[0].kind === "final" ? "Approve for publication" : "Approve proof"}</button><button className="quiet" onClick={() => { if (!reviewNote.trim()) { showNotice("Describe the layout changes needed first.", true); return; } setConfirmAction("revision"); }}>Request layout changes</button></div></> : <p>No layout file is available for review.</p>}</>}</section>}
+      {canEdit && ["Layout Submitted", "Final Review", "Ready for Publication"].includes(s.stage) && <section className="workflow-review"><h2>Layout review and publication</h2>{s.stage === "Ready for Publication" ? <><p>Confirm that the story has been published before marking it as published and archived.</p><button onClick={() => setConfirmAction("publish")}>Mark as published</button></> : <>{reviewOutputs[0] ? <><p>Latest {reviewOutputs[0].kind}: <a href={`https://drive.google.com/file/d/${encodeURIComponent(reviewOutputs[0].driveId)}/view`} target="_blank" rel="noreferrer">{reviewOutputs[0].name} ↗</a></p><label htmlFor="layout-review-note">Changes needed (required when requesting changes)</label><textarea id="layout-review-note" value={reviewNote} onChange={(e) => setReviewNote(e.target.value)} placeholder="Describe what the layout artist should change" /><div><button onClick={() => setConfirmAction("approve")}>{reviewOutputs[0].kind === "final" ? "Approve for publication" : "Approve proof"}</button><button className="quiet" onClick={() => { if (!reviewNote.trim()) { showNotice("Describe the layout changes needed first.", true); return; } setConfirmAction("revision"); }}>Request layout changes</button></div></> : <p>No layout file is available for review.</p>}</>}</section>}
       {confirmAction && <ConfirmDialog title={confirmAction === "handoff" ? "Send this story to layout?" : confirmAction === "publish" ? "Mark this story as published?" : confirmAction === "revision" ? "Request layout changes?" : "Approve this layout?"} detail={confirmAction === "handoff" ? "This saves your changes, approves the story for layout, and notifies the assigned artist." : confirmAction === "publish" ? "Confirm that publication has already happened. This updates the CMS record; it does not publish to a website." : confirmAction === "revision" ? "The story will return to the layout artist with your note." : "The layout artist will be notified of the review decision."} confirmLabel={confirmAction === "handoff" ? "Send to layout" : confirmAction === "publish" ? "Mark as published" : confirmAction === "revision" ? "Request changes" : "Approve"} onCancel={() => setConfirmAction(null)} onConfirm={confirmWorkflow} />}
       <section className="story-workspace">
         <article>
-          {u.role === "editor" && <><Tools e={ed} /><div className="page-marker-tools"><label htmlFor="newspaper-page">Newspaper page</label><input id="newspaper-page" placeholder="e.g. A1 or A3" maxLength={10} /><button type="button" onClick={() => { const input = document.getElementById("newspaper-page") as HTMLInputElement; const page = input.value.trim().toUpperCase(); if (!/^[A-Z]{1,3}[0-9]{1,3}$/.test(page)) { showNotice("Enter a page such as A1 or A3.", true); return; } ed?.chain().focus().insertContent({ type: "newspaperPage", attrs: { page } }).run(); input.value = ""; }}>Insert page marker</button><small>Place the cursor where this newspaper page begins, then save the story.</small></div></>}
-          {u.role === "editor" && <div className="page-marker-guide"><strong>How to assign newspaper pages</strong><ol><li>Click in the story where the page begins. For the first page, click before the first paragraph.</li><li>Enter a page such as A1 above, then select <b>Insert page marker</b>.</li><li>For a continuation, click where it begins and insert another marker, such as A3.</li><li>Select <b>Save version</b>. The layout artist can then copy each marked section.</li></ol><small>These markers are instructions for the layout team; they do not automatically determine how much text fits on a newspaper page.</small></div>}
-          {u.role === "editor" && ed && <Review key={s.id} api={api} editor={ed}
+          {canEdit && <><Tools e={ed} /><div className="page-marker-tools"><label htmlFor="newspaper-page">Newspaper page</label><input id="newspaper-page" placeholder="e.g. A1 or A3" maxLength={10} /><button type="button" onClick={() => { const input = document.getElementById("newspaper-page") as HTMLInputElement; const page = input.value.trim().toUpperCase(); if (!/^[A-Z]{1,3}[0-9]{1,3}$/.test(page)) { showNotice("Enter a page such as A1 or A3.", true); return; } ed?.chain().focus().insertContent({ type: "newspaperPage", attrs: { page } }).run(); input.value = ""; }}>Insert page marker</button><small>Place the cursor where this newspaper page begins, then save the story.</small></div></>}
+          {canEdit && <div className="page-marker-guide"><strong>How to assign newspaper pages</strong><ol><li>Click in the story where the page begins. For the first page, click before the first paragraph.</li><li>Enter a page such as A1 above, then select <b>Insert page marker</b>.</li><li>For a continuation, click where it begins and insert another marker, such as A3.</li><li>Select <b>Save version</b>. The layout artist can then copy each marked section.</li></ol><small>These markers are instructions for the layout team; they do not automatically determine how much text fits on a newspaper page.</small></div>}
+          {canEdit && ed && <Review key={s.id} api={api} editor={ed}
             commit={(html, corrections, version)=>save(false,false,{html,corrections,version})}/>}
           <EditorContent editor={ed} />
           <div className="editor-foot">
@@ -1074,7 +1102,7 @@ function StoryPage({ u }: { u: Person }) {
             <label>
               Category
               <input
-                disabled={u.role !== "editor"}
+                disabled={!canEdit}
                 value={s.category}
                 onChange={(e) => setS({ ...s, category: e.target.value })}
               />
@@ -1082,7 +1110,7 @@ function StoryPage({ u }: { u: Person }) {
             <label>
               Priority
               <select
-                disabled={u.role !== "editor"}
+                disabled={!canEdit}
                 value={s.priority}
                 onChange={(e) =>
                   setS({ ...s, priority: e.target.value as Story["priority"] })
@@ -1096,7 +1124,7 @@ function StoryPage({ u }: { u: Person }) {
             <label>
               Deadline
               <input
-                disabled={u.role !== "editor"}
+                disabled={!canEdit}
                 type="date"
                 value={s.dueDate?.slice(0, 10) || ""}
                 onChange={(e) =>
@@ -1113,13 +1141,13 @@ function StoryPage({ u }: { u: Person }) {
             <label>
               Editor
               <select
-                disabled={u.role !== "editor"}
+                disabled={!canEdit}
                 value={s.editorId}
                 onChange={(e) => setS({ ...s, editorId: e.target.value })}
               >
                 <option value="">Unassigned</option>
                 {people
-                  .filter((p) => p.role === "editor" && p.active)
+                  .filter((p) => (p.role === "editor" || hasFullAccess(p.role)) && p.active)
                   .map((p) => (
                     <option key={p._id} value={p._id}>
                       {p.name}
@@ -1130,20 +1158,20 @@ function StoryPage({ u }: { u: Person }) {
             <label>
               Layout artist
               <select
-                disabled={u.role !== "editor"}
+                disabled={!canEdit}
                 value={s.layoutArtistId}
                 onChange={(e) => setS({ ...s, layoutArtistId: e.target.value })}
               >
                 <option value="">Unassigned</option>
                 {people
-                  .filter((p) => p.role === "layout" && p.active)
+                  .filter((p) => (p.role === "layout" || hasFullAccess(p.role)) && p.active)
                   .map((p) => (
                     <option key={p._id} value={p._id}>
                       {p.name}
                     </option>
                   ))}
               </select>
-              {u.role === "editor" && <small>Choose an artist, then select Save and send to layout when the story is ready.</small>}
+              {canEdit && <small>Choose an artist, then select Save and send to layout when the story is ready.</small>}
             </label>
           </section>
           <section className="meta-panel">
@@ -1236,7 +1264,7 @@ function StoryPage({ u }: { u: Person }) {
           />
           <button onClick={post}>Post note</button>
         </div>
-        {u.role === "editor" && (
+        {canEdit && (
           <div>
             <h2>Reporter communication</h2>
             <textarea
@@ -1433,7 +1461,7 @@ function Layout({ u }: { u: Person }) {
           note: f.get("note"),
         }),
       });
-      setNoticeError(false); setN(kind === "final" ? "Final file submitted for editor or management review." : "Proof uploaded to the controlled Drive folder.");
+      setNoticeError(false); setN(kind === "final" ? "Final file submitted for publication review." : "Proof uploaded to the controlled Drive folder.");
       form.reset();
       load();
       api<Output[]>("/stories/" + s.id + "/layout-outputs").then(setO);
@@ -1479,7 +1507,7 @@ function Layout({ u }: { u: Person }) {
               <h3>Newspaper page assignments</h3>
               <p className="hint">Select <b>Copy section</b> beside a page, then paste its text into your layout. Text before the first marker appears as “Unassigned beginning.” Markers are editorial instructions; final fit depends on the newspaper layout.</p>
               {newspaperSections.map((section, index) => <div className="newspaper-section" key={`${section.page}-${index}`}><strong>{section.page}</strong><button type="button" onClick={() => copySection(section.html)}>Copy section</button></div>)}
-              <StoryTags key={s.id} story={s} role={u.role} readOnly={u.role !== "layout"}
+              <StoryTags key={s.id} story={s} role={u.role} inQueue readOnly={!(u.role === "layout" || hasFullAccess(u.role))}
                 update={next => {
                   setRows(items => items.map(item => item.id === next.id ? next : item));
                   setS(current => current?.id === next.id ? next : current);
@@ -1500,7 +1528,7 @@ function Layout({ u }: { u: Person }) {
                   </span>
                 </div>
               ))}
-              {u.role === "layout" && (
+              {(u.role === "layout" || hasFullAccess(u.role)) && (
                 <form className="layout-form" onSubmit={submit}>
                   <h3>Submit proof or final file</h3>
                   <input
@@ -1550,7 +1578,7 @@ function Reports() {
     <>
       <section className="pagehead">
         <div>
-          <p>Management</p>
+          <p>Executive</p>
           <h1>Activity reports</h1>
         </div>
         <div className="filterbar">
@@ -1636,6 +1664,8 @@ function AccountOverview({ users }: { users?: { active: boolean; role: Role }[] 
 }
 
 type StaffAccount = {
+  username?: string;
+  lastLoginAt?: string;
   _id: string;
   name: string;
   email: string;
@@ -1719,7 +1749,7 @@ function StaffAccounts({ users, loading, onAdd, onManage }: {
           <table aria-labelledby="staff-title" role="table">
             <thead role="rowgroup">
               <tr role="row">
-                {["Staff member", "Role", "Status", "Action"].map((title) =>
+                {["Staff member", "Role", "Status", "Last Login", "Action"].map((title) =>
                   <th key={title} role="columnheader" scope="col">{title}</th>
                 )}
               </tr>
@@ -1730,7 +1760,7 @@ function StaffAccounts({ users, loading, onAdd, onManage }: {
                   <td role="cell">
                     <div className="staff-person">
                       <span aria-hidden="true">{initials(user.name).toUpperCase()}</span>
-                      <div><strong>{user.name}</strong><small>{user.email}</small></div>
+                      <div><strong>{user.name}</strong>{user.username && <small>@{user.username}</small>}<small>{user.email}</small></div>
                     </div>
                   </td>
                   <td role="cell">{roleName[user.role]}</td>
@@ -1739,6 +1769,8 @@ function StaffAccounts({ users, loading, onAdd, onManage }: {
                       {user.active ? "Active" : "Inactive"}
                     </span>
                   </td>
+                  <td role="cell" className="last-login">{user.lastLoginAt ?
+                    <time dateTime={user.lastLoginAt}>{new Date(user.lastLoginAt).toLocaleString("en-PH",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Manila"})} PHT</time> : "No login recorded"}</td>
                   <td role="cell">
                     <button aria-label={`Manage ${user.name}`} onClick={() => onManage(user._id)}>Manage</button>
                   </td>
@@ -1936,7 +1968,7 @@ function StaffEditor({ users, desks, person, onSelect, onClose, onSuccess }: {
           </div>
           <fieldset id="staff-desks" tabIndex={-1} {...fieldProps("desks")}>
             <legend>Editorial desks {needsDesk && required}</legend>
-            <p>{needsDesk ? "Select at least one desk for this role." : "Optional for this role."}</p>
+            <p>{hasFullAccess(role) ? "Full access to all desks and system functions." : needsDesk ? "Select at least one desk for this role." : "Optional for this role."}</p>
             <div className="staff-desks">
               {desks.map(desk => (
                 <label key={desk._id} className="staff-check">
@@ -2112,7 +2144,7 @@ function Settings({ u }: { u: Person }) {
     api<Desk[]>("/desks").then(setD);
   }, []);
   const allowed = desks
-    .filter((d) => u.desks?.includes(d._id))
+    .filter((d) => hasFullAccess(u.role) || u.desks?.includes(d._id))
     .map((d) => d.name);
   return (
     <>
@@ -2126,6 +2158,7 @@ function Settings({ u }: { u: Person }) {
         <div className="settings-avatar">{u.initials}</div>
         <div>
           <h2>{u.name}</h2>
+          <p>@{u.username}</p>
           <p>{u.email || "Approved Google account"}</p>
           <span className="rolechip">{roleName[u.role]}</span>
         </div>

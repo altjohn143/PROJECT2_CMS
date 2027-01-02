@@ -1,11 +1,11 @@
-export type Role = 'editor' | 'layout' | 'management' | 'admin'
+export type Role = 'editor' | 'layout' | 'executive' | 'admin'
 export type Stage = 'Received' | 'Desk Review' | 'Under Editing' | 'Revision Requested' | 'Editorially Approved' | 'Assigned to Layout' | 'Layout In Progress' | 'Final Review' | 'Ready for Publication'
 export type Story = { id: string; headline: string; desk: string; reporter: string; received: string; stage: Stage; priority: 'High'|'Normal'|'Low'; body: string; assignee?: string; attachments: number; comments: { author: string; text: string; time: string }[]; versions: number }
 export const stages: Stage[] = ['Received','Desk Review','Under Editing','Revision Requested','Editorially Approved','Assigned to Layout','Layout In Progress','Final Review','Ready for Publication']
 export const people = [
   { id: 'u1', name: 'Mara Santos', role: 'editor' as Role, initials: 'MS' },
   { id: 'u2', name: 'Luca Reyes', role: 'layout' as Role, initials: 'LR' },
-  { id: 'u3', name: 'Ana Dela Cruz', role: 'management' as Role, initials: 'AD' },
+  { id: 'u3', name: 'Ana Dela Cruz', role: 'executive' as Role, initials: 'AD' },
   { id: 'u4', name: 'Ivo Lim', role: 'admin' as Role, initials: 'IL' },
 ]
 export const stories: Story[] = [

@@ -4,6 +4,7 @@ import { OAuth2Client } from "google-auth-library";
 import { User, type Role } from "./models.js";
 export type StaffRequest = Request & {
   staff?: {
+    username?: string | null;
     id: string;
     role: Role;
     desks: string[];
@@ -58,7 +59,7 @@ export async function requireAuth(
       issuer: "mbi-cms",
     }) as jwt.JwtPayload;
     const user = await User.findById(payload.sub).select(
-      "name email role desks active archivedAt",
+      "name email role desks active archivedAt username",
     );
     if (!user?.active || user.archivedAt) {
       clearSession(res);
@@ -69,12 +70,15 @@ export async function requireAuth(
         });
     }
     req.staff = {
+      username: user.username,
       id: String(user._id),
       role: user.role,
       desks: user.desks.map(String),
       name: user.name,
       email: user.email,
     };
+    if (!user.username && !["/api/auth/me", "/api/auth/username"].includes(req.path))
+      return res.status(403).json({error: "Choose your username before continuing."});
     next();
   } catch {
     clearSession(res);
@@ -112,7 +116,7 @@ export async function googleSignIn(idToken: string, res: Response) {
     throw Object.assign(new Error("Google identity is not verified."), { status: 401 });
   const user = await User.findOne({
     email: p.email.toLowerCase(),
-    active: true,
+    active: true, archivedAt: { $exists: false },
   });
   if (!user)
     throw Object.assign(
@@ -127,6 +131,8 @@ export async function googleSignIn(idToken: string, res: Response) {
       new Error("This Google identity does not match the approved staff account."),
       { status: 403 },
     );
+  user.lastLoginAt = new Date();
+  await user.save();
   issueSession(res, user);
   return user;
 }

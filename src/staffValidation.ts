@@ -16,7 +16,7 @@ export function validateStaff(form: FormData, available: { _id: string }[]) {
   if (!email) errors.email = "Enter a Google email address.";
   else if (!emailFormat.safeParse(email).success)
     errors.email = "Enter a valid email address, such as name@example.org.";
-  if (!["editor", "layout", "management", "admin"].includes(role))
+  if (!["editor", "layout", "executive", "admin"].includes(role))
     errors.role = "Select a valid account role.";
   if (["editor", "layout"].includes(role) && !desks.length)
     errors.desks = "Select at least one desk for this role.";

@@ -34,7 +34,7 @@ it.each(["layout", "editor"])("requires a desk for %s", role => {
   expect(check(role).errors).toEqual({});
 });
 
-it.each(["management", "admin"])("allows no desks for %s but checks selections", role => {
+it.each(["executive", "admin"])("allows no desks for %s but checks selections", role => {
   expect(check(role, []).errors).toEqual({});
   expect(check(role, ["unknown"]).errors.desks).toBeTruthy();
   expect(check(role, ["news", "news"]).errors.desks).toBeTruthy();

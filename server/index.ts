@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { fullAccessRoles, hasFullAccess } from "../src/access.js";
 import { dictionary, replaceDictionary } from "./dictionary.js";
 import { parseRules, scanner } from "../src/scrubber.js";
 import express from "express";
@@ -154,9 +155,9 @@ const sendLayoutFileToDrive = async (payload: {
     throw Object.assign(new Error(result?.error || "The controlled Drive upload was rejected."), { status: 502 });
   return result as { driveId: string; name: string; mimeType: string; bytes: number };
 };
-app.get("/api/scrubber", requireAuth, allow("admin", "management", "editor"),
+app.get("/api/scrubber", requireAuth, allow("editor", ...fullAccessRoles),
   ar(async (_q: StaffRequest, s: any) => s.json(await dictionary())));
-app.put("/api/scrubber", requireAuth, allow("admin"),
+app.put("/api/scrubber", requireAuth, allow(...fullAccessRoles),
   ar(async (q: StaffRequest, s: any) => {
     const b = parse(z.object({ entries: z.string().max(1100000), version: z.number().int().nonnegative() }), q.body, s);
     if (!b) return;
@@ -232,7 +233,7 @@ app.post(
 app.post(
   "/api/ingestion/mock",
   requireAuth,
-  allow("admin"),
+  allow(...fullAccessRoles),
   ar(async (_q: any, s: any) => {
     if (process.env.DEMO_MODE !== "true") return s.status(404).end();
     s.json(await ingest(simulatedSubmission));
@@ -241,7 +242,7 @@ app.post(
 app.get(
   "/api/ingestion/status",
   requireAuth,
-  allow("admin"),
+  allow(...fullAccessRoles),
   ar(async (_q: any, s: any) =>
     s.json(await IngestionJob.find().sort({ updatedAt: -1 }).limit(50)),
   ),
@@ -265,7 +266,10 @@ app.post(
     if (process.env.DEMO_MODE !== "true") return s.status(404).end();
     const b = parse(z.object({ email: z.string().email() }), q.body, s);
     if (!b) return;
-    const u = await User.findOne({ email: b.email, active: true });
+    if (!["mara","luca","ana","ivo"].some(name => b.email === name + "@example.test"))
+      return s.status(403).json({error:"Use Google sign-in for staff accounts."});
+    const u = await User.findOneAndUpdate({ email: b.email, active: true, archivedAt: {$exists:false} },
+      {$set:{lastLoginAt:new Date()}}, {new:true});
     if (!u) return s.status(403).json({ error: "Demo user is not approved." });
     issueSession(s, u);
     s.json({
@@ -273,6 +277,19 @@ app.post(
     });
   }),
 );
+app.post("/api/auth/username", requireAuth, ar(async (q: StaffRequest, s: any) => {
+  const username = z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9._-]{2,29}$/).safeParse(q.body?.username);
+  if (!username.success) return s.status(400).json({error:"Enter a valid username."});
+  try {
+    const user = await User.findOneAndUpdate({_id:q.staff!.id, active:true, username:null},
+      {$set:{username:username.data}}, {new:true});
+    if (!user) return s.status(409).json({error:"Username already set. Refresh to continue."});
+    s.json({username:user.username});
+  } catch (e:any) {
+    if (e.code === 11000) return s.status(409).json({error:"Username already taken. Choose another."});
+    throw e;
+  }
+}));
 app.post("/api/auth/logout", (_q, s) => {
   clearSession(s).status(204).end();
 });
@@ -282,12 +299,12 @@ app.get("/api/auth/me", requireAuth, (q: StaffRequest, s) =>
 app.get(
   "/api/people",
   requireAuth,
-  allow("admin"),
+  allow(...fullAccessRoles),
   ar(async (_q: any, s: any) =>
     s.json(
       await User.find()
         .populate("desks", "name slug")
-        .select("name email role desks active createdAt")
+        .select("name email role desks active createdAt username lastLoginAt")
         .sort({ name: 1 }),
     ),
   ),
@@ -295,7 +312,7 @@ app.get(
 app.get(
   "/api/assignees",
   requireAuth,
-  allow("editor", "management", "admin"),
+  allow("editor", ...fullAccessRoles),
   ar(async (q: StaffRequest, s: any) => {
     const b = parse(z.object({ desk: z.string().min(1) }), q.query, s);
     if (!b) return;
@@ -305,8 +322,7 @@ app.get(
       await User.find({
         active: true,
         archivedAt: { $exists: false },
-        role: { $in: ["editor", "layout"] },
-        desks: b.desk,
+        $or: [{role: { $in: [...fullAccessRoles] }}, {role: { $in: ["editor", "layout"] }, desks: b.desk}],
       })
         .select("name role desks active")
         .sort({ name: 1 }),
@@ -316,13 +332,13 @@ app.get(
 app.post(
   "/api/users",
   requireAuth,
-  allow("admin"),
+  allow(...fullAccessRoles),
   ar(async (q: StaffRequest, s: any) => {
     const b = parse(
       z.object({
         name: z.string().trim().min(2).max(120),
         email: z.string().email(),
-        role: z.enum(["editor", "layout", "management", "admin"]),
+        role: z.enum(["editor", "layout", "executive", "admin"]),
         desks: z.array(z.string()).max(20),
       }),
       q.body,
@@ -351,13 +367,13 @@ app.post(
 app.patch(
   "/api/users/:id",
   requireAuth,
-  allow("admin"),
+  allow(...fullAccessRoles),
   ar(async (q: StaffRequest, s: any) => {
     const b = parse(
       z.object({
         name: z.string().trim().min(2).max(120).optional(),
         email: z.string().email().optional(),
-        role: z.enum(["editor", "layout", "management", "admin"]).optional(),
+        role: z.enum(["editor", "layout", "executive", "admin"]).optional(),
         desks: z.array(z.string()).max(20).optional(),
         active: z.boolean().optional(),
       }),
@@ -371,8 +387,8 @@ app.patch(
       return s
         .status(400)
         .json({ error: "You cannot deactivate your own active session." });
-    if (q.params.id === q.staff!.id && b.role && b.role !== "admin")
-      return s.status(400).json({ error: "You cannot remove your own MIS administrator role." });
+    if (q.params.id === q.staff!.id && b.role && b.role !== q.staff!.role)
+      return s.status(400).json({ error: "You cannot change your own role." });
     const nextRole = b.role || current.role, nextDesks = b.desks || current.desks.map(String);
     if (!(await validStaffSetup(nextRole, nextDesks, s))) return;
     if (current.role === "admin" && (nextRole !== "admin" || b.active === false) && !(await canRemoveAdminAccess(current)))
@@ -404,7 +420,7 @@ app.get(
 app.post(
   "/api/users/:id/archive",
   requireAuth,
-  allow("admin"),
+  allow(...fullAccessRoles),
   ar(async (q: StaffRequest, s: any) => {
     if (q.params.id === q.staff!.id)
       return s
@@ -431,7 +447,7 @@ app.post(
 app.delete(
   "/api/users/:id",
   requireAuth,
-  allow("admin"),
+  allow(...fullAccessRoles),
   ar(async (q: StaffRequest, s: any) => {
     if (q.params.id === q.staff!.id)
       return s
@@ -578,8 +594,7 @@ app.get(
     const story = await Story.findOne({ publicId: q.params.id });
     if (!story) return s.status(404).json({ error: "Story not found." });
     const permitted =
-      q.staff!.role === "admin" ||
-      q.staff!.role === "management" ||
+      hasFullAccess(q.staff!.role) ||
       (q.staff!.role === "editor" &&
         q.staff!.desks.includes(String(story.desk))) ||
       (q.staff!.role === "layout" &&
@@ -616,8 +631,7 @@ app.get(
     const story = await Story.findOne({ publicId: q.params.id });
     if (!story) return s.status(404).json({ error: "Story not found." });
     const permitted =
-      q.staff!.role === "admin" ||
-      q.staff!.role === "management" ||
+      hasFullAccess(q.staff!.role) ||
       (q.staff!.role === "editor" &&
         q.staff!.desks.includes(String(story.desk))) ||
       (q.staff!.role === "layout" &&
@@ -654,7 +668,7 @@ app.get(
 app.patch(
   "/api/stories/:id",
   requireAuth,
-  allow("editor", "layout"),
+  allow("editor", "layout", ...fullAccessRoles),
   ar(async (q: StaffRequest, s: any) => {
     const b = parse(
       z.object({
@@ -688,12 +702,12 @@ app.patch(
     const x = await Story.findOne({ publicId: q.params.id });
     if (!x) return s.status(404).json({ error: "Story not found." });
     const layout = q.staff!.role === "layout";
-    if (layout && (String(x.layoutArtist) !== q.staff!.id || !b.labels ||
-        Object.keys(q.body).some(key => !["labels", "expectedVersion"].includes(key))))
+    const tagsOnly = b.labels && Object.keys(q.body).every(key => ["labels", "expectedVersion"].includes(key));
+    if (layout && (String(x.layoutArtist) !== q.staff!.id || !tagsOnly))
       return s.status(403).json({ error: "Layout artists can only update tags on their assigned stories." });
-    if (!layout && !q.staff!.desks.includes(String(x.desk)))
+    if (q.staff!.role === "editor" && !q.staff!.desks.includes(String(x.desk)))
       return s.status(403).json({ error: "Not permitted for this desk." });
-    if (b.desk && !q.staff!.desks.includes(b.desk))
+    if (q.staff!.role === "editor" && b.desk && !q.staff!.desks.includes(b.desk))
       return s.status(403).json({ error: "You can only route stories to your permitted desks." });
     if (x.currentVersion !== b.expectedVersion)
       return s
@@ -712,21 +726,21 @@ app.patch(
     }
     if (b.editor) {
       const u = await User.findById(b.editor);
-      if (!u?.active || u.role !== "editor" || !u.desks.map(String).includes(b.desk || String(x.desk)))
+      if (!u?.active || (!hasFullAccess(u.role) && (u.role !== "editor" || !u.desks.map(String).includes(b.desk || String(x.desk)))))
         return s
           .status(400)
           .json({
-            error: "Assigned editor must be active and have the Editor role.",
+            error: "Choose an active editor or full-access user with access to this desk.",
           });
     }
     if (b.layoutArtist) {
       const u = await User.findById(b.layoutArtist);
-      if (!u?.active || u.role !== "layout" || !u.desks.map(String).includes(b.desk || String(x.desk)))
+      if (!u?.active || (!hasFullAccess(u.role) && (u.role !== "layout" || !u.desks.map(String).includes(b.desk || String(x.desk)))))
         return s
           .status(400)
           .json({
             error:
-              "Assigned layout artist must be active and have the Layout artist role.",
+              "Choose an active layout artist or full-access user with access to this desk.",
           });
     }
     const previousStage = x.stage;
@@ -735,7 +749,7 @@ app.patch(
     const sendToLayout = b.sendToLayout === true;
     if (sendToLayout && (!b.layoutArtist || !handoffStages.includes(x.stage)))
       return s.status(409).json({ error: "This story cannot be sent to layout from its current stage. Review its status first." });
-    if (layout) x.labels = b.labels!;
+    if (tagsOnly) x.labels = b.labels;
     else Object.assign(x, {
       // The first editor who makes a real change takes responsibility for the story.
       editor: b.editor ?? x.editor ?? q.staff!.id,
@@ -780,7 +794,7 @@ app.patch(
         byline: x.byline,
         editor: q.staff!.id,
         corrections: b.corrections,
-        changeNote: layout ? "Layout tags updated" : b.changeNote || "Editorial update",
+        changeNote: tagsOnly ? "Story tags updated" : b.changeNote || "Editorial update",
       });
       s.locals.revision = {version: revision.version, editor: q.staff!.name,
         createdAt: revision.createdAt, changeNote: revision.changeNote, corrections: revision.corrections};
@@ -825,7 +839,7 @@ app.post(
         .json({ error: "That role cannot make this transition." });
     const prev = x.stage;
     x.stage = b.stage;
-    if (q.staff!.role === "editor" && !x.editor) x.editor = q.staff!.id as any;
+    if ((q.staff!.role === "editor" || hasFullAccess(q.staff!.role)) && !x.editor && !["Assigned to Layout", "Layout In Progress"].includes(prev)) x.editor = q.staff!.id as any;
     if (b.stage === "Rejected")
       x.rejectedReason = b.reason || "No reason given";
     await x.save();
@@ -955,7 +969,7 @@ app.get(
 app.get(
   "/api/layout/queue",
   requireAuth,
-  allow("layout", "editor", "management", "admin"),
+  allow("layout", "editor", ...fullAccessRoles),
   ar(async (q: StaffRequest, s: any) => {
     const b = parse(
       z.object({
@@ -1009,7 +1023,7 @@ app.get(
 app.post(
   "/api/stories/:id/feedback",
   requireAuth,
-  allow("editor"),
+  allow("editor", ...fullAccessRoles),
   ar(async (q: StaffRequest, s: any) => {
     const b = parse(
       z.object({
@@ -1026,7 +1040,7 @@ app.post(
     if (!b) return;
     const story = await Story.findOne({ publicId: q.params.id });
     if (!story) return s.status(404).json({ error: "Story not found." });
-    if (!q.staff!.desks.includes(String(story.desk)))
+    if (q.staff!.role === "editor" && !q.staff!.desks.includes(String(story.desk)))
       return s.status(403).json({ error: "Not permitted for this desk." });
     const key = `${story._id}:${b.type}:${story.currentVersion}`;
     const subject = `[${story.publicId}] ${b.type === "revision_request" ? "Revision requested" : b.type === "approval_notice" ? "Story update" : "Submission update"}`;
@@ -1075,7 +1089,7 @@ app.post(
 app.post(
   "/api/stories/:id/layout-uploads",
   requireAuth,
-  allow("layout"),
+  allow("layout", ...fullAccessRoles),
   ar(async (q: StaffRequest, s: any) => {
     const b = parse(
       z.object({
@@ -1096,7 +1110,7 @@ app.post(
       return s.status(400).json({ error: "Only PDF, DOCX, ZIP, and image layout files are supported." });
     const story = await Story.findOne({ publicId: q.params.id });
     if (!story) return s.status(404).json({ error: "Story not found." });
-    if (String(story.layoutArtist) !== q.staff!.id)
+    if (q.staff!.role === "layout" && String(story.layoutArtist) !== q.staff!.id)
       return s.status(403).json({ error: "This story is not assigned to you." });
     if (!["Assigned to Layout", "Layout In Progress"].includes(story.stage))
       return s.status(409).json({ error: "The story is not ready for a layout submission." });
@@ -1151,7 +1165,7 @@ app.post(
 app.post(
   "/api/stories/:id/layout-outputs",
   requireAuth,
-  allow("layout"),
+  allow("layout", ...fullAccessRoles),
   ar(async (q: StaffRequest, s: any) => {
     const b = parse(
       z.object({
@@ -1167,7 +1181,7 @@ app.post(
     if (!b) return;
     const story = await Story.findOne({ publicId: q.params.id });
     if (!story) return s.status(404).json({ error: "Story not found." });
-    if (String(story.layoutArtist) !== q.staff!.id)
+    if (q.staff!.role === "layout" && String(story.layoutArtist) !== q.staff!.id)
       return s
         .status(403)
         .json({ error: "This story is not assigned to you." });
@@ -1223,7 +1237,7 @@ app.get(
 app.post(
   "/api/layout-outputs/:id/decision",
   requireAuth,
-  allow("editor", "management"),
+  allow("editor", ...fullAccessRoles),
   ar(async (q: StaffRequest, s: any) => {
     const b = parse(
       z.object({
@@ -1362,7 +1376,7 @@ app.get(
 app.get(
   "/api/activity",
   requireAuth,
-  allow("management", "admin"),
+  allow(...fullAccessRoles),
   ar(async (q: any, s: any) => {
     const b = parse(
       z.object({
@@ -1394,7 +1408,7 @@ app.get(
 app.get(
   "/api/reports/activity.csv",
   requireAuth,
-  allow("management", "admin"),
+  allow(...fullAccessRoles),
   ar(async (_q: any, s: any) => {
     const rows = await ActivityLog.find()
       .populate("actor", "name email")
@@ -1421,7 +1435,7 @@ app.get(
 app.get(
   "/api/reporters",
   requireAuth,
-  allow("admin"),
+  allow(...fullAccessRoles),
   ar(async (_q: any, s: any) =>
     s.json(
       await ReporterProfile.find()
@@ -1433,7 +1447,7 @@ app.get(
 app.post(
   "/api/reporters",
   requireAuth,
-  allow("admin"),
+  allow(...fullAccessRoles),
   ar(async (q: StaffRequest, s: any) => {
     const b = parse(
       z.object({
@@ -1462,7 +1476,7 @@ app.post(
 app.patch(
   "/api/reporters/:id",
   requireAuth,
-  allow("admin"),
+  allow(...fullAccessRoles),
   ar(async (q: StaffRequest, s: any) => {
     const b = parse(
       z.object({
@@ -1492,7 +1506,7 @@ app.patch(
 app.post(
   "/api/ingestion/jobs/:id/retry",
   requireAuth,
-  allow("admin"),
+  allow(...fullAccessRoles),
   ar(async (q: StaffRequest, s: any) => {
     const job = await IngestionJob.findByIdAndUpdate(
       q.params.id,
@@ -1528,6 +1542,7 @@ app.use((e: any, _q: any, s: any, _n: any) => {
 if (process.env.VITEST !== "true")
   connectDatabase()
     .then(async () => {
+      await User.updateMany({ role: "management" }, { $set: { role: "executive" } });
       if (process.env.DEMO_MODE === "true") await seedDemo();
       await provisionBootstrapAdmin();
       app.listen(Number(process.env.PORT || process.env.API_PORT || 4000), () =>

@@ -31,19 +31,21 @@ MongoDB stores text and metadata only. Drive stores binary source and layout art
 
 ## Authorization matrix
 
-| Action | Editor | Layout | Management | MIS |
+| Action | Editor | Layout | Executive | MIS |
 |---|---:|---:|---:|---:|
-| Read assigned/permitted story | yes | approved/assigned only | policy-scoped | yes |
-| Edit editorial text | yes | no | no | support only |
-| Editorial approval / revision request | yes | no | final-policy only | no |
-| Upload layout proof | no | assigned only | view | support only |
-| Final approval | supervisor policy | no | yes | no |
-| Manage users, desks, sender allowlist | no | no | no | yes |
-| Integration health/retry | no | no | view | yes |
+| Read assigned/permitted story | yes | approved/assigned only | all desks | all desks |
+| Edit editorial text | yes | no | yes | yes |
+| Editorial approval / revision request | yes | no | yes | yes |
+| Upload layout proof | no | assigned only | yes | yes |
+| Final approval | supervisor policy | no | yes | yes |
+| Manage users, desks, sender allowlist | no | no | yes | yes |
+| Integration health/retry | no | no | yes | yes |
 
 Every rule is enforced in Express with identity, role, desk/assignment and current-state validation; hiding a UI action is never authorization.
 
 ## Workflow matrix
+
+Executives and MIS administrators may perform every defined transition across all desks.
 
 | From | Allowed next state | Primary actor |
 |---|---|---|
@@ -56,9 +58,9 @@ Every rule is enforced in Express with identity, role, desk/assignment and curre
 | Editorially Approved | Assigned to Layout | editor |
 | Assigned to Layout | Layout In Progress | layout artist |
 | Layout In Progress | Layout Submitted | layout artist |
-| Layout Submitted | Final Review | editor/management |
+| Layout Submitted | Final Review | editor/executive |
 | Final Review | Ready for Publication, Revision Requested | authorized final reviewer |
-| Ready for Publication | Published / Archived | expressly authorized management workflow |
+| Ready for Publication | Published / Archived | expressly authorized executive workflow |
 
 Rejected and withdrawn are terminal paths with reasons. Every transition creates a workflow event containing previous/next stage, actor, timestamp, reason and story version. Phase 1 uses a shortened visual board and demo rules only.
 

@@ -25,7 +25,7 @@ Set `GOOGLE_CLIENT_ID` in the API environment and `VITE_GOOGLE_CLIENT_ID` in the
 
 With `DEMO_MODE=true`, the first start seeds synthetic stories and four locally selectable demo users. This endpoint is absent when demo mode is disabled. For Google sign-in, create a Google OAuth web client, add the frontend origin, configure `GOOGLE_CLIENT_ID`, and provision the staff member in `users` before they can enter.
 
-For an approved real staff member, run `npm run provision:user -- staff@example.com editor business`. Roles are `editor`, `layout`, `management`, and `admin`; demo desk slugs are `business`, `markets`, `finance`, and `enterprise`. Google login requires `DEMO_MODE=false`, `GOOGLE_CLIENT_ID`, and `VITE_GOOGLE_CLIENT_ID`.
+For an approved real staff member, run `npm run provision:user -- staff@example.com editor business`. Roles are `editor`, `layout`, `executive`, and `admin`; demo desk slugs are `business`, `markets`, `finance`, and `enterprise`. Google login requires `DEMO_MODE=false`, `GOOGLE_CLIENT_ID`, and `VITE_GOOGLE_CLIENT_ID`.
 
 ## Implemented
 
@@ -34,7 +34,7 @@ For an approved real staff member, run `npm run provision:user -- staff@example.
 - Authenticated API, backend-enforced roles/workflow, persisted editing/versioning, search/filter/pagination API and notification records.
 - Architecture and policy seams for future persistence/integration.
 - Phase 4 editorial workspace: Tiptap formatting controls, automatic draft saves, word count, conflict-safe version saves, article metadata and assignee controls, revision history, threaded comment storage and mention notifications.
-- Server-authorized dnd-kit Kanban board, layout queue, direct controlled-Drive layout uploads, versioned layout-output references, proof decisions, management activity CSV export, reporter allowlist management, Gmail sync status and retry-request audit records.
+- Server-authorized dnd-kit Kanban board, layout queue, direct controlled-Drive layout uploads, versioned layout-output references, proof decisions, executive activity CSV export, reporter allowlist management, Gmail sync status and retry-request audit records.
 - Notification inbox with 30-second polling, unread badge, individual read state, and mark-all-read controls.
 - Reporter feedback is stored in an idempotent email outbox with the story reference ID. No reporter email is sent until the authorized Gmail/Apps Script delivery worker is completed.
 
@@ -48,3 +48,7 @@ For an approved real staff member, run `npm run provision:user -- staff@example.
 - Final editorial state names/transitions and each role’s approval authority.
 - Desk routing, reporter allowlist ownership, retention period and final-review authority.
 - Google Workspace ownership model, allowed upload types/sizes, and access/audit policy.
+
+## Executive and MIS administrator access
+
+The API converts existing Management accounts to Executive at startup. Executives and MIS administrators have identical full access across all desks, including staff administration, integrations, dictionary rules, editorial work, layout uploads, reports and publication. Desk selections do not restrict this role. Workflow order, active-account checks and last-administrator protections still apply.
