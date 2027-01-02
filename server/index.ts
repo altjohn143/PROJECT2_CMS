@@ -1,3 +1,4 @@
+import {matchingStages,workflowLabels} from "../src/workflow.js";
 import {randomUUID} from "node:crypto";
 import { LoginSession } from "./models.js";
 import {endSession} from "./auth.js";
@@ -515,6 +516,7 @@ app.get(
       z.object({
         q: z.string().max(120).optional(),
         stage: z.enum(stages).optional(),
+        workflow: z.enum(workflowLabels).optional(),
         category:z.string().max(80).optional(),
         excludePublished: z.enum(["true", "false"]).optional(),
         desk: z.string().optional(),
@@ -528,6 +530,7 @@ app.get(
     const f: any = {};
     if(b.category) f.category=b.category;
     if (b.stage) f.stage = b.stage;
+    else if (b.workflow) f.stage = { $in: matchingStages(b.workflow) };
     else if (b.excludePublished === "true") f.stage = { $ne: "Published / Archived" };
     if (b.desk) f.desk = b.desk;
     if (b.q?.trim()) f.$or = storySearchConditions(b.q);

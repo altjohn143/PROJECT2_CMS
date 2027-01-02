@@ -1,3 +1,4 @@
+import {displayStage, production, exceptions, type WorkflowLabel} from "./workflow";
 import {Catalog,History,useCatalog} from "./Newsroom";
 import { hasFullAccess } from "./access";
 import { validateStaff, type StaffErrors } from "./staffValidation";
@@ -128,40 +129,6 @@ type AttachmentPreview = {
   previewUrl: string;
   openUrl: string;
 };
-const stages: Stage[] = [
-  "Received",
-  "Pending Desk Assignment",
-  "Desk Review",
-  "Under Editing",
-  "Revision Requested",
-  "Resubmitted / Under Review",
-  "Editorially Approved",
-  "Assigned to Layout",
-  "Layout In Progress",
-  "Layout Submitted",
-  "Final Review",
-  "Ready for Publication",
-  "Published / Archived",
-  "Rejected",
-  "Withdrawn",
-];
-const boardStages: Stage[] = [
-  "Received",
-  "Pending Desk Assignment",
-  "Desk Review",
-  "Under Editing",
-  "Revision Requested",
-  "Resubmitted / Under Review",
-  "Editorially Approved",
-  "Assigned to Layout",
-  "Layout In Progress",
-  "Layout Submitted",
-  "Final Review",
-  "Ready for Publication",
-  "Published / Archived",
-  "Rejected",
-  "Withdrawn",
-];
 const roleName: Record<Role, string> = {
   editor: "Editor",
   layout: "Layout artist",
@@ -371,9 +338,10 @@ function Login({
 function Status({ stage }: { stage: Stage }) {
   return (
     <span
+      title={stage}
       className={"status " + stage.toLowerCase().replaceAll(/[^a-z]+/g, "-")}
     >
-      {stage}
+      {displayStage[stage] ?? stage}
     </span>
   );
 }
@@ -716,7 +684,7 @@ function Submissions({ archived = false }: { archived?: boolean }) {
     if(category)params.set("category",category);
     if (q) params.set("q", q);
     if (archived) params.set("stage", "Published / Archived");
-    else if (stage) params.set("stage", stage);
+    else if (stage) params.set("workflow", stage);
     else params.set("excludePublished", "true");
     api<{ items: Story[]; total: number; page: number; pages: number }>(
       "/stories?" + params,
@@ -767,7 +735,8 @@ function Submissions({ archived = false }: { archived?: boolean }) {
             setFilters({ q: draft.trim(), stage: event.target.value, page: 1 })
           }>
             <option value="">All stages</option>
-            {stages.filter((x) => x !== "Published / Archived").map((x) => <option key={x}>{x}</option>)}
+            <optgroup label="Production">{production.slice(0,-1).map(x=><option key={x}>{x}</option>)}</optgroup>
+            <optgroup label="Exceptions">{exceptions.map(x=><option key={x}>{x}</option>)}</optgroup>
           </select>}
           <button type="submit">Search</button>
           <button type="button" disabled={!draft && !stage && !q && !category} onClick={clearFilters}>
@@ -1385,7 +1354,7 @@ function Card({ s }: { s: Story }) {
     </div>
   );
 }
-function Lane({ stage, rows }: { stage: Stage; rows: Story[] }) {
+function Lane({ stage, rows }: { stage: WorkflowLabel; rows: Story[] }) {
   return (
     <section className="lane">
       <h2>
@@ -1401,9 +1370,23 @@ function Lane({ stage, rows }: { stage: Stage; rows: Story[] }) {
 function Board({ u }: { u: Person }) {
   const [rows, setRows] = useState<Story[]>([]),
     [loading, setLoading] = useState(true);
-  const load = () =>
-    api<{ items: Story[] }>("/stories?limit=50").then((x) => setRows(x.items)).finally(() => setLoading(false));
-  useEffect(load, []);
+  const [failed,setFailed] = useState(false);
+  useEffect(() => {
+    let active = true;
+    async function loadBoard() {
+      const items = new Map<string,Story>();
+      for(let page=1; active; page++) {
+        const result = await api<{items:Story[];pages:number}>("/stories?limit=50&page="+page);
+        result.items.forEach(story=>items.set(story.id,story));
+        if(page>=result.pages) break;
+      }
+      if(active) setRows([...items.values()]);
+    }
+    loadBoard().catch(()=>{if(active)setFailed(true)}).finally(()=>{if(active)setLoading(false)});
+    return ()=>{active=false};
+  }, []);
+  const inLane = (label:WorkflowLabel) => rows.filter(story=>displayStage[story.stage]===label);
+  if(failed) return <p role="alert">Could not load the board. Refresh to try again.</p>;
   if (loading) return <NewsroomSkeleton kind="board" />;
   return (
     <>
@@ -1414,11 +1397,13 @@ function Board({ u }: { u: Person }) {
         </div>
         <span className="rolechip">{roleName[u.role]}</span>
       </section>
-        <div className="board">
-          {boardStages.map((x) => (
-            <Lane key={x} stage={x} rows={rows.filter((s) => s.stage === x)} />
-          ))}
-        </div>
+      <div className="board" role="region" aria-label="Production stages" tabIndex={0}>
+        {production.map(label=><Lane key={label} stage={label} rows={inLane(label)} />)}
+      </div>
+      <h2 className="exception-title">Exceptions</h2>
+      <div className="board" role="region" aria-label="Workflow exceptions" tabIndex={0}>
+        {exceptions.map(label=><Lane key={label} stage={label} rows={inLane(label)} />)}
+      </div>
       <p className="hint">View story progress here. Select a story to open its details.</p>
     </>
   );

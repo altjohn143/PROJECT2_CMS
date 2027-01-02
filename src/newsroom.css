@@ -11,3 +11,5 @@
 .nr-card fieldset{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));border:1px solid #dce3e6;gap:8px}
 .newsroom [role=alert]{color:#a12f26}
 .nr-row button{background:#edf3f5;color:#263d49}
+.exception-title {font-size:17px;margin:22px 0 6px;color:#273941}
+.board[aria-label="Workflow exceptions"] .lane>h2 {border-color:#cb9259}

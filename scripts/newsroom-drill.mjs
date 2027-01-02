@@ -64,6 +64,16 @@ try{
  await page.getByText(/Unexpired sessions/).click()
  await page.getByText('Sign out all devices').first().waitFor()
  console.log('Chrome onboarding, admin and session list passed')
+ await page.goto(root+'/board')
+ await page.getByRole('heading',{name:'Exceptions'}).waitFor()
+ assert.equal(await page.locator('[aria-label="Production stages"] .lane').count(),9)
+ assert.equal(await page.locator('[aria-label="Workflow exceptions"] .lane').count(),4)
+ await page.goto(root+'/submissions')
+ await page.getByLabel('Workflow stage').selectOption({label:'For Review'})
+ await page.getByText('Port congestion eases as holiday cargo clears',{exact:true}).first().waitFor()
+ const review=await api('stories?workflow=For%20Review')
+ assert.deepEqual(review.items.map(item=>item.stage),['Desk Review'])
+ console.log('Production board, exception lanes and grouped filter passed')
  const path='stories/ST-1037/layout-outputs'
  const file={name:'drill.pdf',driveId:'isolated-test',mimeType:'application/pdf'}
  await api(path,{...file,kind:'final'},409)
