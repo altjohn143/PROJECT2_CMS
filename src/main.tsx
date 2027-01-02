@@ -525,6 +525,23 @@ function Pagination({ page, pages, total, onPageChange }: { page: number; pages:
   if (!total) return null;
   return <nav className="pagination" aria-label="Results pages"><span>{total} item{total === 1 ? "" : "s"} · Page {page} of {Math.max(pages, 1)}</span><div><button disabled={page <= 1} onClick={() => onPageChange(page - 1)}>Previous</button><button disabled={page >= pages} onClick={() => onPageChange(page + 1)}>Next</button></div></nav>;
 }
+function AdminModal({ title, onClose, children }: {
+  title: string;
+  onClose: () => void;
+  children: React.ReactNode;
+}) {
+  return createPortal(
+    <div className="admin-modal-backdrop role-shell role-admin" onMouseDown={onClose}>
+      <div className="admin-modal" role="dialog" aria-modal="true" aria-label={title}
+        onMouseDown={(event) => event.stopPropagation()}>
+        <button type="button" className="admin-modal-close" aria-label="Close" onClick={onClose}>×</button>
+        {children}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 function ConfirmDialog({ title, detail, confirmLabel, danger = false, onCancel, onConfirm }: { title: string; detail: string; confirmLabel: string; danger?: boolean; onCancel: () => void; onConfirm: () => void | Promise<void> }) {
   return createPortal(<div className="confirm-backdrop" role="presentation" onMouseDown={onCancel}><section className="confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-detail" onMouseDown={(event) => event.stopPropagation()}><p className="confirm-kicker">Please confirm</p><h2 id="confirm-title">{title}</h2><p id="confirm-detail">{detail}</p><div className="confirm-actions"><button type="button" className="confirm-cancel" onClick={onCancel}>Keep working</button><button type="button" className={danger ? "confirm-danger" : "confirm-accept"} onClick={onConfirm}>{confirmLabel}</button></div></section></div>, document.body);
 }
@@ -595,44 +612,82 @@ function Dashboard({ u }: { u: Person }) {
   );
 }
 function Submissions({ archived = false }: { archived?: boolean }) {
-  const [rows, setRows] = useState<Story[]>([]),
-    [q, setQ] = useState(""),
-    [stage, setStage] = useState(""),
-    [loading, setLoading] = useState(true),
-    [page, setPage] = useState(1),
-    [meta, setMeta] = useState({ total: 0, pages: 0 });
-  const load = (nextPage = page) => {
+  const [rows, setRows] = useState<Story[]>([]);
+  const [draft, setDraft] = useState("");
+  const [filters, setFilters] = useState({ q: "", stage: "", page: 1 });
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [meta, setMeta] = useState({ total: 0, pages: 0, page: 1 });
+  const { q, stage, page } = filters;
+
+  useEffect(() => {
+    let active = true;
     setLoading(true);
-    return api<{ items: Story[]; total: number; page: number; pages: number }>(
-      "/stories?limit=15&page=" + nextPage +
-        (q ? "&q=" + encodeURIComponent(q) : "") +
-        (archived ? "&stage=" + encodeURIComponent("Published / Archived") : stage ? "&stage=" + encodeURIComponent(stage) : "&excludePublished=true"),
-    ).then((r) => { setRows(r.items); setPage(r.page); setMeta({ total: r.total, pages: r.pages }); }).finally(() => setLoading(false));
+    setFailed(false);
+    const params = new URLSearchParams({ limit: "15", page: String(page) });
+    if (q) params.set("q", q);
+    if (archived) params.set("stage", "Published / Archived");
+    else if (stage) params.set("stage", stage);
+    else params.set("excludePublished", "true");
+    api<{ items: Story[]; total: number; page: number; pages: number }>(
+      "/stories?" + params,
+    ).then((result) => {
+      if (!active) return;
+      setRows(result.items);
+      setMeta({ total: result.total, pages: result.pages, page: result.page });
+    }).catch(() => {
+      if (active) setFailed(true);
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [filters, archived]);
+
+  const clearFilters = () => {
+    setDraft("");
+    setFilters({ q: "", stage: "", page: 1 });
   };
-  useEffect(() => { load(1); }, [stage]);
-  if (loading) return <NewsroomSkeleton />;
   return (
     <>
-      <section className="pagehead">
+      <section className="pagehead inbox-head">
         <div>
           <p>{archived ? "Completed stories" : "Submission desk"}</p>
           <h1>{archived ? "Published / Archived" : "Incoming stories"}</h1>
         </div>
-        <div className="filterbar">
+        <form className="filterbar" role="search" onSubmit={(event) => {
+          event.preventDefault();
+          setFilters({ q: draft.trim(), stage, page: 1 });
+        }}>
           <input
-            placeholder="Search"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && load(1)}
+            type="search"
+            placeholder="Story ID, headline or reporter"
+            aria-label="Search by story ID, headline or reporter"
+            maxLength={120}
+            value={draft}
+            onChange={(event) => {
+              const value = event.target.value;
+              setDraft(value);
+              if (!value.trim() && q) setFilters({ q: "", stage, page: 1 });
+            }}
           />
-          {!archived && <select value={stage} onChange={(e) => setStage(e.target.value)}>
+          {!archived && <select aria-label="Workflow stage" value={stage} onChange={(event) =>
+            setFilters({ q: draft.trim(), stage: event.target.value, page: 1 })
+          }>
             <option value="">All stages</option>
-            {stages.filter((x) => x !== "Published / Archived").map((x) => (
-              <option key={x}>{x}</option>
-            ))}
+            {stages.filter((x) => x !== "Published / Archived").map((x) => <option key={x}>{x}</option>)}
           </select>}
-        </div>
+          <button type="submit">Search</button>
+          <button type="button" disabled={!draft && !stage && !q} onClick={clearFilters}>
+            Clear filters
+          </button>
+        </form>
       </section>
+      {loading ? <p className="empty-state" role="status">Loading stories…</p> :
+        failed ? <p className="empty-state" role="alert">
+          Couldn’t load stories. <button className="admin-table-link" onClick={() => setFilters({ ...filters })}>Try again</button>
+        </p> : !rows.length ? <p className="empty-state" role="status">
+          {q || stage ? "No stories match. Clear filters to see all stories in this view." : archived ? "No archived stories yet." : "No incoming stories yet."}
+        </p> : <>
       <div className="table">
         <div className="thead">
           <span>Story</span>
@@ -654,8 +709,8 @@ function Submissions({ archived = false }: { archived?: boolean }) {
           </Link>
         ))}
       </div>
-      {!rows.length && <p className="empty-state">No stories match this inbox view.</p>}
-      <Pagination {...meta} page={page} onPageChange={load} />
+      <Pagination {...meta} onPageChange={(page) => setFilters({ ...filters, page })} />
+      </>}
     </>
   );
 }
@@ -1708,24 +1763,244 @@ function StaffAccounts({ users, loading, onAdd, onManage }: {
   );
 }
 
+type StaffMember = StaffAccount & { desks?: (string | Desk)[] };
+type StaffAction = "Archive" | "Delete";
+
+function StaffDialog({ title, busy, onClose, children, confirm = false }: {
+  title: string;
+  busy: boolean;
+  onClose: () => void;
+  children: React.ReactNode;
+  confirm?: boolean;
+}) {
+  const ref = React.useRef<HTMLDialogElement>(null);
+  React.useLayoutEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+
+  return createPortal(
+    <dialog ref={ref} className="admin-modal-backdrop staff-layer role-admin"
+      aria-label={title} role={confirm ? "alertdialog" : "dialog"}
+      onCancel={event => { event.preventDefault(); event.stopPropagation(); if (!busy) onClose(); }}
+      onMouseDown={event => { if (!busy && event.target === event.currentTarget) onClose(); }}>
+      <div className="admin-modal staff-panel" data-confirm={confirm}>
+        {children}
+      </div>
+    </dialog>, document.body,
+  );
+}
+
+function staffValues(form: HTMLFormElement, desks: Desk[], manage: boolean) {
+  const fields = new FormData(form);
+  if (!manage) return validateStaff(fields, desks);
+
+  // Editing retains the existing PATCH rules and active flag.
+  const name = String(fields.get("name") || "").trim();
+  const email = String(fields.get("email") || "").trim();
+  const role = String(fields.get("role") || "");
+  const access = fields.getAll("desks");
+  const errors: StaffErrors = {};
+  if (name.length < 2) errors.name = "Enter at least two characters for the full name.";
+  if (!/^\S+@\S+\.\S+$/.test(email) || form.querySelector<HTMLInputElement>("[name=email]")?.validity.typeMismatch)
+    errors.email = "Enter a valid Google email, such as name@example.org.";
+  if (["editor", "layout"].includes(role) && !access.length)
+    errors.desks = "Select at least one editorial desk for this role.";
+  return { data: { name, email, role, active: fields.has("active"), desks: access }, errors };
+}
+
+function StaffEditor({ users, desks, person, onSelect, onClose, onSuccess }: {
+  users: StaffMember[];
+  desks: Desk[];
+  person?: StaffMember;
+  onSelect: (id: string) => void;
+  onClose: () => void;
+  onSuccess: (message: string) => void;
+}) {
+  const [role, setRole] = useState<Role>(person?.role ?? "editor");
+  const [errors, setErrors] = useState<StaffErrors>();
+  const [failure, setFailure] = useState("");
+  const [action, setAction] = useState<StaffAction>();
+  const [busy, setBusy] = useState(false);
+  const pending = React.useRef(false);
+  const duplicateEmail = React.useRef("");
+  const duplicateMessage = "A staff account already exists for this Google email.";
+  const validate = (form: HTMLFormElement) => {
+    const result = staffValues(form, desks, Boolean(person));
+    if (duplicateEmail.current && duplicateEmail.current === result.data.email.toLowerCase())
+      result.errors.email = duplicateMessage;
+    else duplicateEmail.current = "";
+    return result;
+  };
+  const title = person ? "Manage staff account" : "Add staff account";
+  const required = <span className="staff-required" aria-hidden="true">*</span>;
+  const needsDesk = role === "editor" || role === "layout";
+  const fieldProps = (key: keyof StaffErrors) => ({
+    "aria-invalid": Boolean(errors?.[key]),
+    "aria-describedby": errors?.[key] ? "staff-error-" + key : undefined,
+  });
+  const errorFor = (key: keyof StaffErrors) => errors?.[key] && (
+    <small className="staff-issue" id={"staff-error-" + key} role="alert">{errors[key]}</small>
+  );
+
+  const run = async (path: string, request: RequestInit, message: string, email?: string) => {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setFailure("");
+    try {
+      await api(path, request);
+      onSuccess(message);
+    } catch (error) {
+      const reason = error instanceof Error && error.message ? error.message : "Couldn’t update staff accounts. Please try again.";
+      if (email && reason === duplicateMessage) {
+        duplicateEmail.current = email.toLowerCase();
+        setErrors({ email: reason });
+        requestAnimationFrame(() => document.getElementById("staff-email")?.focus());
+      } else setFailure(reason);
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  };
+
+  const submit = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const result = validate(form);
+    setErrors(result.errors);
+    setFailure("");
+    const first = Object.keys(result.errors)[0];
+    if (first) {
+      requestAnimationFrame(() => form.querySelector<HTMLElement>(`[name="${first}"], #staff-${first}`)?.focus());
+      return;
+    }
+    void run(person ? "/users/" + person._id : "/users",
+      { method: person ? "PATCH" : "POST", body: JSON.stringify(result.data) },
+      person ? "Account access saved." : "Staff account provisioned.", result.data.email);
+  };
+
+  const cancelAction = () => { setAction(undefined); setFailure(""); };
+  const deleting = action === "Delete";
+  return (
+    <StaffDialog title={title} busy={busy} onClose={onClose}>
+      <div className="staff-heading">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+          <circle cx="9" cy="7" r="4" /><path d="M2 21v-2a6 6 0 0 1 6-6h2a6 6 0 0 1 4 1.5" />
+          <path d={person ? "M15 18l5-5 2 2-5 5-3 1z" : "M19 10v8m-4-4h8"} />
+        </svg>
+        <div>
+          <h2>{title}</h2>
+          <p>{person ? "Update profile details and newsroom access." : "Set up a staff profile and assign newsroom access."}</p>
+        </div>
+        <button type="button" aria-label="Close" disabled={busy} onClick={onClose}>×</button>
+      </div>
+      <form noValidate onSubmit={submit} aria-busy={busy}
+        onChange={event => {
+          setFailure("");
+          if (errors) setErrors(validate(event.currentTarget).errors);
+        }}>
+        <fieldset className="staff-fields" disabled={busy}>
+          {person && (
+            <div className="staff-profile">
+              <span aria-hidden="true">{initials(person.name).toUpperCase()}</span>
+              <label>Staff account
+                <select value={person._id} onChange={event => onSelect(event.target.value)}>
+                  {users.map(user => <option key={user._id} value={user._id}>{user.name} — {user.email}</option>)}
+                </select>
+              </label>
+              <span className="staff-badge" data-active={person.active}>{person.active ? "Active" : "Inactive"}</span>
+            </div>
+          )}
+          <h3>Personal information</h3>
+          <div className="staff-pair">
+            <label>Full name {required}
+              <input required name="name" defaultValue={person?.name} autoComplete="off" {...fieldProps("name")} />
+              {errorFor("name")}
+            </label>
+            <label>Google email {required}
+              <input required id="staff-email" name="email" type="email" defaultValue={person?.email} autoComplete="off" {...fieldProps("email")} />
+              {errorFor("email")}
+            </label>
+          </div>
+          <h3>Access and permissions</h3>
+          <div className={person ? "staff-pair" : undefined}>
+            <label>Account role {required}
+              <select required name="role" value={role} onChange={event => setRole(event.target.value as Role)} {...fieldProps("role")}>
+                {Object.entries(roleName).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+              {errorFor("role")}
+            </label>
+            {person && <label className="staff-check staff-active"><input type="checkbox" name="active" defaultChecked={person.active} />Active account</label>}
+          </div>
+          <fieldset id="staff-desks" tabIndex={-1} {...fieldProps("desks")}>
+            <legend>Editorial desks {needsDesk && required}</legend>
+            <p>{needsDesk ? "Select at least one desk for this role." : "Optional for this role."}</p>
+            <div className="staff-desks">
+              {desks.map(desk => (
+                <label key={desk._id} className="staff-check">
+                  <input name="desks" type="checkbox" value={desk._id}
+                    defaultChecked={person?.desks?.some(item => (typeof item === "string" ? item : item._id) === desk._id)} />
+                  {desk.name}
+                </label>
+              ))}
+            </div>
+            {!desks.length && <p>No editorial desks are available.</p>}
+            {errorFor("desks")}
+          </fieldset>
+          {person && (
+            <div className="staff-admin-actions">
+              <strong>Account actions</strong>
+              {(["Archive", "Delete"] as const).map(label => (
+                <button key={label} type="button" className={label === "Delete" ? "staff-delete" : "staff-archive"}
+                  onClick={() => { setFailure(""); setAction(label); }}>{label}</button>
+              ))}
+            </div>
+          )}
+        </fieldset>
+        {!action && failure && <div className="staff-failure" role="alert">{failure}</div>}
+        <div className="staff-footer">
+          <button type="button" disabled={busy} onClick={onClose}>Cancel</button>
+          <button type="submit" className="staff-primary" disabled={busy}>
+            {busy && !action ? (person ? "Saving…" : "Provisioning…") : (person ? "Save account access" : "Provision account")}
+          </button>
+        </div>
+      </form>
+      {person && action && (
+        <StaffDialog title={action + " staff account?"} confirm busy={busy} onClose={cancelAction}>
+          <h2>{action} staff account?</h2>
+          <p><strong>{person.name}</strong> ({person.email})</p>
+          <p>{deleting ? "Deleting this account is permanent. Archive it instead to keep its history." : "Archiving turns off newsroom access and keeps the account history."}</p>
+          {failure && <div className="staff-failure" role="alert">{failure}</div>}
+          <div className="staff-footer">
+            <button type="button" disabled={busy} onClick={cancelAction}>Cancel</button>
+            <button type="button" className={deleting ? "staff-danger" : "staff-primary"} disabled={busy}
+              onClick={() => void run("/users/" + person._id + (deleting ? "" : "/archive"),
+                { method: deleting ? "DELETE" : "POST" }, deleting ? "Staff account deleted." : "Staff account archived.")}>
+              {busy ? (deleting ? "Deleting…" : "Archiving…") : action + " account"}
+            </button>
+          </div>
+        </StaffDialog>
+      )}
+    </StaffDialog>
+  );
+}
+
 function Admin() {
   const [staffDialog, setStaffDialog] = useState<"add" | "manage" | null>(null);
-  const [staffErrors, setStaffErrors] = useState<StaffErrors | null>(null);
-  const [duplicateEmail, setDuplicateEmail] = useState("");
-  const [provisioning, setProvisioning] = useState(false);
-  const [users, setU] = useState<any[]>([]),
+  const [users, setU] = useState<StaffMember[]>([]),
     [desks, setD] = useState<Desk[]>([]),
     [id, setId] = useState(""),
     [note, setN] = useState(""),
-    [loading, setLoading] = useState(true),
-    [accountAction, setAccountAction] = useState<{ path: string; method: string; action: string }>();
+    [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const load = async () => {
     setLoading(true);
     setLoadFailed(false);
     try {
       const [people, availableDesks] = await Promise.all([
-        api<any[]>("/people"),
+        api<StaffMember[]>("/people"),
         api<Desk[]>("/desks"),
       ]);
       setU(people);
@@ -1739,65 +2014,6 @@ function Admin() {
   };
   useEffect(load, []);
   const person = users.find((x) => x._id === id);
-  const save = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (!person) return;
-    const f = new FormData(e.currentTarget);
-    const name = String(f.get("name") || "").trim(), email = String(f.get("email") || "").trim(), role = String(f.get("role") || ""), access = f.getAll("desks");
-    if (name.length < 2 || !/^\S+@\S+\.\S+$/.test(email)) return setN("Enter a valid full name and Google email.");
-    if (["editor", "layout"].includes(role) && !access.length) return setN("Editors and layout artists must have at least one permitted desk.");
-    try { await api("/users/" + id, { method: "PATCH", body: JSON.stringify({ name, email, role, active: f.get("active") === "on", desks: access }) }); setN("Account access saved. Desk assignments take effect immediately."); load() } catch (error) { setN(error instanceof Error ? error.message : "Account access could not be saved.") }
-  };
-  const fieldProps = (key: keyof StaffErrors) => ({
-    "aria-invalid": Boolean(staffErrors?.[key]),
-    "aria-describedby": staffErrors?.[key] ? `staff-${key}-error` : undefined,
-  });
-  const fieldError = (key: keyof StaffErrors) => staffErrors?.[key] && (
-    <small role="alert" className="staff-error" id={`staff-${key}-error`}>
-      {staffErrors[key]}
-    </small>
-  );
-  const duplicateMessage = "A staff account already exists for this Google email.";
-  const revalidate = (e: React.FormEvent<HTMLFormElement>) => {
-    if (!staffErrors) return;
-    const { data, errors } = validateStaff(new FormData(e.currentTarget), desks);
-    if (duplicateEmail && data.email.toLowerCase() === duplicateEmail)
-      errors.email = duplicateMessage;
-    else setDuplicateEmail("");
-    setStaffErrors(errors);
-  };
-  const provision = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (provisioning) return;
-    const form = e.currentTarget;
-    const { data, errors } = validateStaff(new FormData(form), desks);
-    setN("");
-    setStaffErrors(errors);
-    if (Object.keys(errors).length) return;
-    setProvisioning(true);
-    try {
-      await api("/users", { method: "POST", body: JSON.stringify(data) });
-      setN("Staff account provisioned.");
-      form.reset();
-      setStaffDialog(null);
-      setStaffErrors(null);
-      setDuplicateEmail("");
-      load();
-    } catch (error) {
-      if (error instanceof Error && error.message === duplicateMessage) {
-        setDuplicateEmail(data.email.toLowerCase());
-        setStaffErrors({ email: duplicateMessage });
-      } else {
-        setN(error instanceof Error ? error.message : "Account could not be provisioned.");
-      }
-    } finally {
-      setProvisioning(false);
-    }
-  };
-  const life = async () => {
-    if (!accountAction) return;
-    try { await api(accountAction.path, { method: accountAction.method }); setN("Account action completed."); setId(""); load() } catch (error) { setN(error instanceof Error ? error.message : "Account action could not be completed.") } finally { setAccountAction(undefined); }
-  };
   return (
     <>
       {loadFailed ? (
@@ -1807,7 +2023,7 @@ function Admin() {
       ) : (
         <AccountOverview users={loading ? undefined : users} />
       )}
-      <FloatingNotice message={note} error={!/^(Account access saved|Staff account provisioned|Account action completed)/.test(note)} dismiss={() => setN("")} />
+      <FloatingNotice message={note} error={false} dismiss={() => setN("")} />
       {!loadFailed && (
         <StaffAccounts
           users={users}
@@ -1820,103 +2036,17 @@ function Admin() {
         />
       )}
       <IntegrationPanel />
-      {staffDialog && <div className="admin-modal-backdrop" onMouseDown={() => setStaffDialog(null)}><div className="admin-modal" role="dialog" aria-modal="true" aria-label={staffDialog === "add" ? "Add staff account" : "Manage staff account"} onMouseDown={(e) => e.stopPropagation()}><button className="admin-modal-close" aria-label="Close" onClick={() => setStaffDialog(null)}>×</button><div className="account-grid">
-        {staffDialog === "manage" &&
-        <section className="admin-card">
-          <h2>Manage staff account</h2>
-          <select value={id} onChange={(e) => setId(e.target.value)}>
-            {users.map((x) => (
-              <option value={x._id} key={x._id}>
-                {x.name} — {x.email}
-              </option>
-            ))}
-          </select>
-          {person && (
-            <form className="userform" key={id} onSubmit={save}>
-              <input name="name" defaultValue={person.name} />
-              <input name="email" type="email" defaultValue={person.email} />
-              <select name="role" defaultValue={person.role}>
-                {Object.entries(roleName).map(([key, label]) => (
-                  <option key={key} value={key}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-              <fieldset>
-                <legend>Permitted desks</legend>
-                {desks.map((d) => (
-                  <label key={d._id}>
-                    <input
-                      name="desks"
-                      type="checkbox"
-                      value={d._id}
-                      defaultChecked={person.desks?.some(
-                        (x: any) => String(x._id || x) === d._id,
-                      )}
-                    />
-                    {d.name}
-                  </label>
-                ))}
-              </fieldset>
-              <label>
-                <input
-                  name="active"
-                  type="checkbox"
-                  defaultChecked={person.active}
-                />{" "}
-                Active account
-              </label>
-              <button>Save account access</button>
-            </form>
-          )}
-          <div className="account-actions">
-            <button onClick={() => id && setAccountAction({ path: "/users/" + id + "/archive", method: "POST", action: "Archive" })}>
-              Archive
-            </button>
-            <button onClick={() => id && setAccountAction({ path: "/users/" + id, method: "DELETE", action: "Delete" })}>
-              Delete
-            </button>
-          </div>
-        </section>}
-        {staffDialog === "add" &&
-        <section className="admin-card">
-          <h2>Add staff account</h2>
-          <form className="userform" noValidate onChange={revalidate} onSubmit={provision}>
-            <input required name="name" placeholder="Full name" aria-label="Full name"
-              disabled={provisioning} {...fieldProps("name")} />
-            {fieldError("name")}
-            <input
-              required
-              name="email"
-              type="email"
-              placeholder="Google email"
-              aria-label="Google email"
-              disabled={provisioning}
-              {...fieldProps("email")}
-            />
-            {fieldError("email")}
-            <select required name="role" aria-label="Account role" disabled={provisioning} {...fieldProps("role")}>
-              <option value="editor">Editor</option>
-              <option value="layout">Layout artist</option>
-              <option value="management">Management</option>
-              <option value="admin">MIS administrator</option>
-            </select>
-            {fieldError("role")}
-            <fieldset disabled={provisioning} {...fieldProps("desks")}>
-              <legend>Initial desk access</legend>
-              {desks.map((d) => (
-                <label key={d._id}>
-                  <input name="desks" type="checkbox" value={d._id} />
-                  {d.name}
-                </label>
-              ))}
-            </fieldset>
-            {fieldError("desks")}
-            <button disabled={provisioning}>Provision account</button>
-          </form>
-        </section>}
-      </div></div></div>}
-      {accountAction && <ConfirmDialog title={`${accountAction.action} this staff account?`} detail="This may immediately remove the person's access to MBI Newsroom. You can archive an account instead of deleting its history." confirmLabel={accountAction.action} danger onCancel={() => setAccountAction(undefined)} onConfirm={life} />}
+      {staffDialog && (
+        <StaffEditor key={staffDialog === "manage" ? id : "add"}
+          users={users} desks={desks} person={staffDialog === "manage" ? person : undefined}
+          onSelect={setId} onClose={() => setStaffDialog(null)}
+          onSuccess={message => {
+            setStaffDialog(null);
+            setN(message);
+            void load();
+          }}
+        />
+      )}
     </>
   );
 }
@@ -1963,12 +2093,16 @@ function IntegrationPanel() {
       </form>
       <div className="admin-table-scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Status</th></tr></thead><tbody>{reporters.slice((page - 1) * 10, page * 10).map((x) => <tr key={x._id}><td>{x.name}</td><td>{x.email}</td><td>{x.active ? "Active" : "Inactive"}</td></tr>)}</tbody></table></div>
       <Pagination page={page} pages={Math.ceil(reporters.length / 10)} total={reporters.length} onPageChange={setPage} />
-      {showSync && <div className="admin-modal-backdrop" onMouseDown={() => setShowSync(false)}><div className="admin-modal" role="dialog" aria-modal="true" aria-label="Sync status" onMouseDown={(e) => e.stopPropagation()}><button className="admin-modal-close" aria-label="Close" onClick={() => setShowSync(false)}>×</button><h2>Sync status</h2><p>Recent Gmail ingestion activity</p>{jobs.length === 0 && <p>No sync activity yet.</p>}{jobs.map((x) => (
+      {showSync && (
+        <AdminModal title="Sync status" onClose={() => setShowSync(false)}>
+          <h2>Sync status</h2><p>Recent Gmail ingestion activity</p>{jobs.length === 0 && <p>No sync activity yet.</p>}{jobs.map((x) => (
         <p className="sideitem" key={x._id}>
           <b>{x.status}</b>
           <small>{x.safeError || x.lastSuccessAt || "No detail"}</small>
         </p>
-      ))}</div></div>}
+      ))}
+        </AdminModal>
+      )}
     </section>
   );
 }
