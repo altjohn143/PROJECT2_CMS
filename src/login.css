@@ -94,3 +94,19 @@
   .login h1 { font-size: 12vw; }
 }
 @media (prefers-reduced-motion: reduce) { .login-intro, .login-card { animation: none; } .workflow-preview span { transition: none; } }
+
+.login-links,.privacy-actions {display:flex;flex-wrap:wrap;align-items:center;gap:10px 20px;margin-top:15px}
+.login-links button,.privacy-actions button:first-child {background:transparent;color:#184d82;font:inherit;font-weight:600;font-size:13px;padding:6px 0;border:0;box-shadow:none;text-decoration:underline;text-underline-offset:3px}
+.login-links button:hover,.privacy-actions button:first-child:hover {color:#963e04}
+.login-card small[role=status] {color:#425f78;font-size:13px}
+.login-dialog {box-sizing:border-box;width:min(510px,92vw);max-height:85dvh;overflow:auto;margin:auto;padding:clamp(20px,4vw,36px);background:#fafaf8;color:#142b41;border:0;border-radius:8px;box-shadow:0 20px 72px #00173742}
+.login-dialog::backdrop {background:#031637bb}
+.login-dialog h2 {font:600 32px/1.15 Georgia,serif;margin:0 0 18px}
+.login-dialog h3,.login-dialog label {font-size:16px;font-weight:600;margin:20px 0 6px}
+.login-dialog p {font-size:15px;line-height:1.55;color:#435d73;margin:8px 0 14px}
+.login-dialog a {color:#124e89;text-decoration:underline}
+.login-dialog label {display:flex;align-items:center;gap:10px;cursor:pointer}
+.login-dialog input[type=checkbox] {width:18px;height:18px;accent-color:#134d85;flex:none}
+.privacy-actions {justify-content:flex-end;border-top:1px solid #dce4e9;padding-top:16px}
+.privacy-actions button:last-child,.login-card>button {background:#123f77;color:white;padding:11px 16px;border-radius:5px}
+.login :is(button,input,a):focus-visible {outline:3px solid #e77b1d;outline-offset:3px}

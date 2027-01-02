@@ -1,3 +1,4 @@
+import {Catalog,History,useCatalog} from "./Newsroom";
 import { hasFullAccess } from "./access";
 import { validateStaff, type StaffErrors } from "./staffValidation";
 import React, { useState } from "react";
@@ -56,6 +57,7 @@ type Person = {
   desks?: string[];
 };
 type Story = {
+  storyType:string;
   id: string;
   dbId: string;
   kicker: string;
@@ -206,8 +208,35 @@ function Login({
 }) {
   const id = import.meta.env.VITE_GOOGLE_CLIENT_ID;
   const [err, setErr] = useState("");
+  const [automatic, setAutomatic] = useState(() => {
+    try { return localStorage.getItem("mbi.googleOnDemand") !== "yes"; }
+    catch { return false; }
+  });
+  const [loadGoogle, setLoadGoogle] = useState(automatic);
+  const [settings, setSettings] = useState(false);
+  const [choice, setChoice] = useState(automatic);
+  const [feedback, setFeedback] = useState("");
+  const dialog = React.useRef<HTMLDialogElement>(null);
+  function openNotice(cookies: boolean) {
+    setSettings(cookies);
+    setChoice(automatic);
+    setFeedback("");
+    dialog.current?.showModal();
+  }
+  function saveChoice() {
+    try {
+      if (choice) localStorage.removeItem("mbi.googleOnDemand");
+      else localStorage.setItem("mbi.googleOnDemand", "yes");
+      setFeedback("Cookie settings saved for this browser.");
+    } catch {
+      setFeedback("Browser storage is blocked. Your choice applies to this visit only.");
+    }
+    setAutomatic(choice);
+    setLoadGoogle(choice);
+    dialog.current?.close();
+  }
   useEffect(() => {
-    if (!id) return;
+    if (!id || !loadGoogle) return;
     const appWindow = window as any;
     const signIn = async (credential: string) => {
       setErr("");
@@ -263,7 +292,7 @@ function Login({
     }
     script.addEventListener("load", renderGoogleButton, { once: true });
     return () => script?.removeEventListener("load", renderGoogleButton);
-  }, [id]);
+  }, [id, loadGoogle]);
   return (
     <main className="login">
       <section className="login-intro" aria-label="Malaya Business Insights">
@@ -299,13 +328,43 @@ function Login({
         <p>
           Sign in with the Google account your MIS administrator has approved.
         </p>
-        <div id="google-login" />
+        {loadGoogle ? <div id="google-login" /> :
+          <button type="button" onClick={() => setLoadGoogle(true)}>Load Google sign-in</button>}
         {sessionNotice && <p className="notice">{sessionNotice}</p>}
         {err && <p className="notice">{err}</p>}
         <p className="login-help">
           Need access? Ask an MIS administrator to add your account and role.
         </p>
+        <div className="login-links">
+          <button onClick={() => openNotice(false)}>Privacy Policy</button>
+          <button onClick={() => openNotice(true)}>Cookie Settings</button>
+        </div>
+        <small role="status">{feedback}</small>
       </section>
+      <dialog ref={dialog} className="login-dialog" aria-labelledby="privacy-heading">
+        <h2 id="privacy-heading">{settings ? "Cookie Settings" : "Privacy Policy"}</h2>
+        {settings ? <>
+          <h3>Newsroom session · Required</h3>
+          <p>The CMS uses the <code>mbi_session</code> cookie to keep you signed in for up to eight hours. Signing out clears it. Blocking it prevents workspace access.</p>
+          <label><input type="checkbox" checked={choice} onChange={e => setChoice(e.target.checked)} />
+            Load Google sign-in automatically</label>
+          <p>Google may use its own cookies when the sign-in button loads. Turn this off to load Google only when you choose “Load Google sign-in” on future visits.</p>
+          <p>This browser stores your preference locally. Changing it does not clear Google cookies or undo requests already made.</p>
+        </> : <>
+          <p>Malaya Business Insights uses this workspace to manage staff access and produce newsroom stories.</p>
+          <h3>Account and activity information</h3>
+          <p>We use your Google account identifier, verified email, name, username, role and desk assignments to identify you and control access. We record sign-ins, session activity and editorial actions for security and accountability.</p>
+          <h3>Newsroom records</h3>
+          <p>Authorized staff can access submissions, revisions, comments, attachments and approvals according to their permissions. Executive and MIS Admin users can review staff accounts and audit records. Signing out does not erase these records.</p>
+          <h3>Google services and cookies</h3>
+          <p>We use Google for sign-in, Gmail for submissions and Drive for files. See <a href="https://policies.google.com/privacy" target="_blank" rel="noreferrer">Google’s privacy policy</a>. Cookie Settings explains the session cookie and lets you control when Google sign-in loads.</p>
+          <p>Contact your MIS administrator to ask about retention, request a correction or raise a privacy concern.</p>
+        </>}
+        <div className="privacy-actions">
+          <button onClick={() => dialog.current?.close()}>{settings ? "Cancel" : "Close"}</button>
+          <button onClick={settings ? saveChoice : () => { setSettings(true); dialog.current?.scrollTo(0,0); }}>{settings ? "Save settings" : "Cookie Settings"}</button>
+        </div>
+      </dialog>
     </main>
   );
 }
@@ -476,7 +535,7 @@ function Shell() {
               ["Reports", "/reports"],
               ["MIS admin", "/admin"],
             ];
-  const workspaceLinks = [["Overview", "/"], ...links, ["Published / Archived", "/published"],
+  const workspaceLinks = [["Overview", "/"], ...links, ["Story categories","/categories"], ["Published / Archived", "/published"],
     ...(u.role === "layout" ? [] : [["Editorial Scrubber", "/scrubber"]]), ["Settings", "/settings"]];
   return (
     <div className={`role-shell role-${u.role}`}>
@@ -507,6 +566,7 @@ function Shell() {
         </aside>
         <main className="workspace-main">
           <Routes key={u.id}>
+          <Route path="/categories" element={<Catalog api={api} manage={hasFullAccess(u.role)}/>}/>
           <Route path="/" element={<Dashboard u={u} />} />
           <Route
             path="/submissions"
@@ -645,12 +705,15 @@ function Submissions({ archived = false }: { archived?: boolean }) {
   const [failed, setFailed] = useState(false);
   const [meta, setMeta] = useState({ total: 0, pages: 0, page: 1 });
   const { q, stage, page } = filters;
+  const [category,pick]=useState("");
+  const {categories}=useCatalog(api);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
     setFailed(false);
     const params = new URLSearchParams({ limit: "15", page: String(page) });
+    if(category)params.set("category",category);
     if (q) params.set("q", q);
     if (archived) params.set("stage", "Published / Archived");
     else if (stage) params.set("stage", stage);
@@ -667,9 +730,10 @@ function Submissions({ archived = false }: { archived?: boolean }) {
       if (active) setLoading(false);
     });
     return () => { active = false; };
-  }, [filters, archived]);
+  }, [filters, archived,category]);
 
   const clearFilters = () => {
+    pick("");
     setDraft("");
     setFilters({ q: "", stage: "", page: 1 });
   };
@@ -684,6 +748,9 @@ function Submissions({ archived = false }: { archived?: boolean }) {
           event.preventDefault();
           setFilters({ q: draft.trim(), stage, page: 1 });
         }}>
+          <select aria-label="Filter categories" value={category} onChange={e=>{pick(e.target.value);setFilters({...filters,page:1})}}>
+            <option value="">All categories</option><option>General</option>{categories.map(c=><option key={c.slug}>{c.name}</option>)}
+          </select>
           <input
             type="search"
             placeholder="Story ID, headline or reporter"
@@ -703,7 +770,7 @@ function Submissions({ archived = false }: { archived?: boolean }) {
             {stages.filter((x) => x !== "Published / Archived").map((x) => <option key={x}>{x}</option>)}
           </select>}
           <button type="submit">Search</button>
-          <button type="button" disabled={!draft && !stage && !q} onClick={clearFilters}>
+          <button type="button" disabled={!draft && !stage && !q && !category} onClick={clearFilters}>
             Clear filters
           </button>
         </form>
@@ -873,7 +940,10 @@ function StoryTags({ story, role, update, readOnly = false, inQueue = false }: {
 }
 
 function StoryPage({ u }: { u: Person }) {
-  const canEdit = u.role === "editor" || hasFullAccess(u.role);
+  const catalog=useCatalog(api);
+  const [categoryQuery,findCategory]=useState("");
+  const savedDesk=React.useRef("");
+  const canReview = u.role === "editor" || hasFullAccess(u.role);
   const { id } = useParams();
   const [s, setS] = useState<Story>(),
     [people, setP] = useState<Staff[]>([]),
@@ -882,6 +952,7 @@ function StoryPage({ u }: { u: Person }) {
     [feedback, setF] = useState(""),
     [preview, setPreview] = useState<AttachmentPreview>();
   const [noticeError, setNoticeError] = useState(false);
+  const canEdit = canReview && !!s && !["Layout Submitted","Final Review","Ready for Publication","Published / Archived"].includes(s.stage);
   const [reviewOutputs, setReviewOutputs] = useState<Output[]>([]);
   const [reviewNote, setReviewNote] = useState("");
   const [confirmAction, setConfirmAction] = useState<"handoff" | "approve" | "revision" | "publish" | null>(null);
@@ -901,20 +972,25 @@ function StoryPage({ u }: { u: Person }) {
   });
   const load = () => {
     api<Story>("/stories/" + id).then((x) => {
+      savedDesk.current=x.deskId;
       setS(x);
       // A route change can destroy Tiptap while this request is in flight.
       if (ed && !ed.isDestroyed && !ed.isFocused) ed.commands.setContent(x.body || "<p></p>");
     });
+    if (canReview && id) api<Output[]>(`/stories/${id}/layout-outputs`).then(setReviewOutputs).catch(() => setReviewOutputs([]));
+  };
+  useEffect(()=>{if(ed&&!ed.isDestroyed)ed.setEditable(canEdit,false)},[ed,canEdit]);
+  useEffect(load, [id, ed]);
+  useEffect(()=>{
     if (canEdit && s?.deskId)
       api<Staff[]>("/assignees?desk=" + encodeURIComponent(s.deskId))
         .then(setP)
         .catch(() => setP([]));
     else setP([]);
-    if (canEdit && id) api<Output[]>(`/stories/${id}/layout-outputs`).then(setReviewOutputs).catch(() => setReviewOutputs([]));
-  };
-  useEffect(load, [id, ed, s?.deskId]);
+  },[s?.deskId,canEdit]);
   const save = async (auto = false, handoff = false, review?: {html:string; corrections:Rule[]; version:number}) => {
     if (!s || !ed) return false;
+    if(auto && s.deskId!==savedDesk.current)return false;
     if (savingRef.current) {
       if (!auto) showNotice("A save is already in progress. Please wait.");
       return false;
@@ -932,7 +1008,7 @@ function StoryPage({ u }: { u: Person }) {
           byline: s.byline,
           body: savedBody,
           summary: s.summary,
-          category: s.category,
+          category: s.category,storyType:s.storyType,
           priority: s.priority,
           dueDate: s.dueDate || null,
           editor: s.editorId || undefined,
@@ -946,6 +1022,7 @@ function StoryPage({ u }: { u: Person }) {
           changeNote: review ? "Editorial Scrubber" : auto ? "Autosaved editorial draft" : "Editorial update",
         }),
       });
+      savedDesk.current=next.deskId;
       setS((current) => current?.id === s.id ? { ...current, ...next, labels: current.labels, body: savedBody,
         revisions: next.revision ? [next.revision, ...(current.revisions || [])] : current.revisions } : current);
       if (!auto) showNotice(next.stage === "Assigned to Layout" && s.stage !== "Assigned to Layout" ? "Story saved and sent to the layout artist." : "Version saved.");
@@ -1074,7 +1151,7 @@ function StoryPage({ u }: { u: Person }) {
           {u.role !== "layout" && <Link className="workflow-link" to="/board">Open workflow board <span aria-hidden="true">→</span></Link>}
         </div>
       </section>
-      {canEdit && ["Layout Submitted", "Final Review", "Ready for Publication"].includes(s.stage) && <section className="workflow-review"><h2>Layout review and publication</h2>{s.stage === "Ready for Publication" ? <><p>Confirm that the story has been published before marking it as published and archived.</p><button onClick={() => setConfirmAction("publish")}>Mark as published</button></> : <>{reviewOutputs[0] ? <><p>Latest {reviewOutputs[0].kind}: <a href={`https://drive.google.com/file/d/${encodeURIComponent(reviewOutputs[0].driveId)}/view`} target="_blank" rel="noreferrer">{reviewOutputs[0].name} ↗</a></p><label htmlFor="layout-review-note">Changes needed (required when requesting changes)</label><textarea id="layout-review-note" value={reviewNote} onChange={(e) => setReviewNote(e.target.value)} placeholder="Describe what the layout artist should change" /><div><button onClick={() => setConfirmAction("approve")}>{reviewOutputs[0].kind === "final" ? "Approve for publication" : "Approve proof"}</button><button className="quiet" onClick={() => { if (!reviewNote.trim()) { showNotice("Describe the layout changes needed first.", true); return; } setConfirmAction("revision"); }}>Request layout changes</button></div></> : <p>No layout file is available for review.</p>}</>}</section>}
+      {canReview && ["Layout Submitted", "Final Review", "Ready for Publication"].includes(s.stage) && <section className="workflow-review"><h2>Layout review and publication</h2>{s.stage === "Ready for Publication" ? <><p>Confirm that the story has been published before marking it as published and archived.</p><button onClick={() => setConfirmAction("publish")}>Mark as published</button></> : <>{reviewOutputs[0] ? <><p>Latest {reviewOutputs[0].kind}: <a href={`https://drive.google.com/file/d/${encodeURIComponent(reviewOutputs[0].driveId)}/view`} target="_blank" rel="noreferrer">{reviewOutputs[0].name} ↗</a></p><label htmlFor="layout-review-note">Changes needed (required when requesting changes)</label><textarea id="layout-review-note" value={reviewNote} onChange={(e) => setReviewNote(e.target.value)} placeholder="Describe what the layout artist should change" /><div><button onClick={() => setConfirmAction("approve")}>{reviewOutputs[0].kind === "final" ? "Approve for publication" : "Approve proof"}</button><button className="quiet" onClick={() => { if (!reviewNote.trim()) { showNotice("Describe the layout changes needed first.", true); return; } setConfirmAction("revision"); }}>Request layout changes</button></div></> : <p>No layout file is available for review.</p>}</>}</section>}
       {confirmAction && <ConfirmDialog title={confirmAction === "handoff" ? "Send this story to layout?" : confirmAction === "publish" ? "Mark this story as published?" : confirmAction === "revision" ? "Request layout changes?" : "Approve this layout?"} detail={confirmAction === "handoff" ? "This saves your changes, approves the story for layout, and notifies the assigned artist." : confirmAction === "publish" ? "Confirm that publication has already happened. This updates the CMS record; it does not publish to a website." : confirmAction === "revision" ? "The story will return to the layout artist with your note." : "The layout artist will be notified of the review decision."} confirmLabel={confirmAction === "handoff" ? "Send to layout" : confirmAction === "publish" ? "Mark as published" : confirmAction === "revision" ? "Request changes" : "Approve"} onCancel={() => setConfirmAction(null)} onConfirm={confirmWorkflow} />}
       <section className="story-workspace">
         <article>
@@ -1082,6 +1159,10 @@ function StoryPage({ u }: { u: Person }) {
           {canEdit && <div className="page-marker-guide"><strong>How to assign newspaper pages</strong><ol><li>Click in the story where the page begins. For the first page, click before the first paragraph.</li><li>Enter a page such as A1 above, then select <b>Insert page marker</b>.</li><li>For a continuation, click where it begins and insert another marker, such as A3.</li><li>Select <b>Save version</b>. The layout artist can then copy each marked section.</li></ol><small>These markers are instructions for the layout team; they do not automatically determine how much text fits on a newspaper page.</small></div>}
           {canEdit && ed && <Review key={s.id} api={api} editor={ed}
             commit={(html, corrections, version)=>save(false,false,{html,corrections,version})}/>}
+          {canEdit&&ed&&<div className="page-marker-tools"><button type="button" onClick={()=>{
+            const blocks=s.storyType==="Advisory"?["What’s happening","When and where","Contact and next steps"]:["Lead","Background","Key quote","Details and conclusion"];
+            ed.chain().focus().insertContentAt(ed.state.doc.content.size,blocks.flatMap(text=>[{type:"heading",attrs:{level:3},content:[{type:"text",text}]},{type:"paragraph"}])).run();
+          }}>Append {s.storyType} template</button><small>Adds editable headings below the story. Remove prompts before publication.</small></div>}
           <EditorContent editor={ed} />
           <div className="editor-foot">
             <span>
@@ -1099,14 +1180,21 @@ function StoryPage({ u }: { u: Person }) {
         <aside>
           <section className="meta-panel">
             <h2>Editorial details</h2>
-            <label>
-              Category
-              <input
-                disabled={!canEdit}
-                value={s.category}
-                onChange={(e) => setS({ ...s, category: e.target.value })}
-              />
-            </label>
+            <label>Story type<select disabled={!canEdit} value={s.storyType} onChange={e=>setS({...s,storyType:e.target.value})}><option>Advisory</option><option>Full Story</option></select></label>
+            <label>Routing desk<select disabled={!canEdit} value={s.deskId} onChange={e=>{
+              const d=catalog.desks.find(d=>d._id===e.target.value);
+              findCategory("");if(d)setS({...s,deskId:d._id,desk:d.name,category:"General",editorId:"",layoutArtistId:""});
+            }}>
+            <option value={s.deskId}>{s.desk}</option>
+            {catalog.desks.filter(d=>d._id!==s.deskId&&(hasFullAccess(u.role)||u.desks?.includes(d._id))).map(d=><option key={d.slug} value={d._id}>{d.name}</option>)}
+            </select></label>
+            {canEdit&&<small>Changing desks clears assignments and resets the category. Autosave pauses until you save the new desk.</small>}
+            {canEdit&&<input type="search" aria-label="Search desk categories" placeholder="Filter desk categories" value={categoryQuery} onChange={e=>findCategory(e.target.value)}/>}
+            <label>Category<select disabled={!canEdit} value={s.category} onChange={e=>setS({...s,category:e.target.value})}>
+            <option>{s.category}</option>{s.category!=="General"&&<option>General</option>}
+            {catalog.categories.filter(c=>c.name.toLowerCase().includes(categoryQuery.toLowerCase())&&!c.archived&&c.name!==s.category&&c.desks.includes(catalog.desks.find(d=>d._id===s.deskId)?.slug||"")).map(c=><option key={c.slug}>{c.name}</option>)}
+            </select></label>
+            {catalog.error&&<small role="alert">{catalog.error}</small>}
             <label>
               Priority
               <select
@@ -1137,7 +1225,7 @@ function StoryPage({ u }: { u: Person }) {
                 }
               />
             </label>
-            <StoryTags key={s.id} story={s} role={u.role} update={setS} />
+            <StoryTags key={s.id} story={s} role={u.role} readOnly={!canEdit && u.role!=="layout"} update={setS} />
             <label>
               Editor
               <select
@@ -1197,6 +1285,7 @@ function StoryPage({ u }: { u: Person }) {
             ))}
           </section>
           <section className="meta-panel">
+            <History key={s.id+s.stage} api={api} id={s.id} version={s.versions}/>
             <h2>Revision history</h2>
             {s.revisions?.map((x) => (
               <p className="sideitem" key={x.version}>
@@ -1504,7 +1593,7 @@ function Layout({ u }: { u: Person }) {
               <button type="button" className="button-link" onClick={copyStory}>Copy all edited story</button>
               <button type="button" className="button-link" onClick={downloadWord}>Download Word document</button>
               <p className="hint">Copies the edited story and available formatting. Original email fonts and sizes are not stored.</p>
-              <h3>Newspaper page assignments</h3>
+              <p>{s.storyType} · {s.category}</p><h3>Newspaper page assignments</h3>
               <p className="hint">Select <b>Copy section</b> beside a page, then paste its text into your layout. Text before the first marker appears as “Unassigned beginning.” Markers are editorial instructions; final fit depends on the newspaper layout.</p>
               {newspaperSections.map((section, index) => <div className="newspaper-section" key={`${section.page}-${index}`}><strong>{section.page}</strong><button type="button" onClick={() => copySection(section.html)}>Copy section</button></div>)}
               <StoryTags key={s.id} story={s} role={u.role} inQueue readOnly={!(u.role === "layout" || hasFullAccess(u.role))}
@@ -2067,6 +2156,7 @@ function Admin() {
           }}
         />
       )}
+      <SecurityCenter />
       <IntegrationPanel />
       {staffDialog && (
         <StaffEditor key={staffDialog === "manage" ? id : "add"}
@@ -2082,6 +2172,38 @@ function Admin() {
     </>
   );
 }
+function SecurityCenter(){
+  type PersonRow={_id:string;name:string;role:Role};
+  type Summary={jobs:number;uncovered:string[];privileged:PersonRow[];
+    sessions:{user:PersonRow|null;createdAt:string;expiresAt:string}[];
+    events:{_id:string;actor?:PersonRow;action:string;createdAt:string}[]};
+  const [data,set]=useState<Summary>();
+  const [error,fail]=useState("");
+  function refresh(){api<Summary>("/security").then(d=>{set(d);fail("")}).catch(e=>fail(e.message))}
+  useEffect(refresh,[]);
+  async function revoke(user:PersonRow){
+    if(!confirm("Sign "+user.name+" out on all devices?"))return;
+    try{await api("/security/"+user._id+"/revoke",{method:"POST"});refresh()}
+    catch(e){fail((e as Error).message)}
+  }
+  return <section className="admin-table-card newsroom">
+    <div className="admin-table-heading"><h2>Security and audit</h2><button onClick={refresh}>Refresh</button></div>
+    {error&&<p role="alert">{error}</p>}
+    {data&&<>
+      <p>{data.jobs} ingestion jobs need review · {data.uncovered.length} desks without a dedicated editor</p>
+      <p>{data.uncovered.join(", ")}</p>
+      <details><summary>Full access ({data.privileged.length})</summary>
+        {data.privileged.map(u=><p key={u._id}>{u.name} · {roleName[u.role]}</p>)}</details>
+      <details><summary>Unexpired sessions ({data.sessions.length})</summary>
+        {data.sessions.map((row,i)=><div className="nr-row" key={i}><div>{row.user?.name||"Removed account"}
+          <small>Expires {new Date(row.expiresAt).toLocaleString()}</small></div>
+          {row.user&&<button onClick={()=>revoke(row.user!)}>Sign out all devices</button>}</div>)}</details>
+      <details><summary>Recent account and ingestion events</summary>
+        {data.events.map(e=><p key={e._id}>{new Date(e.createdAt).toLocaleString()} · {e.actor?.name||"Unverified"} · {e.action}</p>)}</details>
+    </>}
+  </section>
+}
+
 function IntegrationPanel() {
   const [page, setPage] = useState(1);
   const [showSync, setShowSync] = useState(false);
@@ -2131,6 +2253,10 @@ function IntegrationPanel() {
         <p className="sideitem" key={x._id}>
           <b>{x.status}</b>
           <small>{x.safeError || x.lastSuccessAt || "No detail"}</small>
+          {x.status!=="success"&&<button onClick={async()=>{
+            try{await api("/ingestion/jobs/"+x._id+"/retry",{method:"POST"});load()}
+            catch(e){setN((e as Error).message)}
+          }}>Flag for manual retry</button>}
         </p>
       ))}
         </AdminModal>

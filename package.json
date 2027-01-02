@@ -52,6 +52,7 @@
     "@types/react-dom": "latest",
     "@types/supertest": "^7.2.1",
     "eslint": "latest",
+    "playwright-core": "^1.66.1",
     "supertest": "^7.3.2",
     "typescript": "latest",
     "typescript-eslint": "latest",

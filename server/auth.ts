@@ -1,7 +1,9 @@
+import {randomUUID} from "node:crypto";
+import {LoginSession,ActivityLog} from "./models.js";
 import type { NextFunction, Request, Response } from "express";
 import jwt from "jsonwebtoken";
 import { OAuth2Client } from "google-auth-library";
-import { User, type Role } from "./models.js";
+import { User, roles, type Role } from "./models.js";
 export type StaffRequest = Request & {
   staff?: {
     username?: string | null;
@@ -24,12 +26,14 @@ export const clearSession = (res: Response) => {
     path: "/api",
   });
 };
-export function issueSession(
+export async function issueSession(
   res: Response,
   user: { _id: unknown; role: Role; desks: unknown[]; name: string },
 ) {
+  const id=randomUUID();
   const token = jwt.sign(
     {
+      jti:id,
       sub: String(user._id),
       role: user.role,
       desks: user.desks.map(String),
@@ -39,6 +43,8 @@ export function issueSession(
     { expiresIn: "8h", issuer: "mbi-cms" },
   );
   const production = process.env.NODE_ENV === "production";
+  await LoginSession.create({_id:id,user:String(user._id),expiresAt:new Date(Date.now()+8*3600000)});
+  await ActivityLog.create({actor:user._id,action:"auth.login",targetType:"User",target:user._id});
   res.cookie("mbi_session", token, {
     httpOnly: true,
     sameSite: production ? "none" : "lax",
@@ -58,10 +64,12 @@ export async function requireAuth(
     const payload = jwt.verify(token, secret(), {
       issuer: "mbi-cms",
     }) as jwt.JwtPayload;
+    if (!payload.jti || !await LoginSession.exists({_id:payload.jti,user:payload.sub,expiresAt:{$gt:new Date()}}))
+      return clearSession(res).status(401).json({error:"Session expired. Please sign in again."});
     const user = await User.findById(payload.sub).select(
       "name email role desks active archivedAt username",
     );
-    if (!user?.active || user.archivedAt) {
+    if (!user?.active || user.archivedAt || !roles.includes(user.role)) {
       clearSession(res);
       return res
         .status(401)
@@ -133,6 +141,18 @@ export async function googleSignIn(idToken: string, res: Response) {
     );
   user.lastLoginAt = new Date();
   await user.save();
-  issueSession(res, user);
+  await issueSession(res, user);
   return user;
+}
+
+export async function endSession(req:Request,res:Response){
+  const token=req.cookies?.mbi_session;
+  clearSession(res);
+  if(token){
+    let payload;
+    try {payload=jwt.verify(token,secret(),{issuer:"mbi-cms"}) as jwt.JwtPayload}
+    catch {return}
+    if(payload.jti && (await LoginSession.deleteOne({_id:payload.jti,user:payload.sub})).deletedCount)
+      await ActivityLog.create({actor:payload.sub,action:"auth.logout",targetType:"User",target:payload.sub});
+  }
 }

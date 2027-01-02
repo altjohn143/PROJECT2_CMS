@@ -1,0 +1,13 @@
+.newsroom{max-width:960px;margin:auto;padding:18px;color:#273941}
+.nr-tools,.nr-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.nr-row,.nr-card{background:white;border:1px solid #dce3e6;padding:16px}
+.nr-row+ .nr-row{border-top:none}
+.nr-row div{flex:1 1 220px;overflow-wrap:anywhere}
+.nr-row small,.nr-card small{display:block;margin:5px 0;color:#556974}
+.nr-card{border-radius:9px;margin:16px 0;display:grid;gap:14px}
+.nr-card h2{margin:0;font-size:19px}
+.newsroom :is(input:not([type=checkbox]),textarea,select){border:1px solid #bdcbd1;padding:10px;border-radius:6px;background:white;font:inherit;max-width:100%}
+.nr-card label>:is(input:not([type=checkbox]),textarea,select){display:block;width:100%;margin-top:6px}
+.nr-card fieldset{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));border:1px solid #dce3e6;gap:8px}
+.newsroom [role=alert]{color:#a12f26}
+.nr-row button{background:#edf3f5;color:#263d49}

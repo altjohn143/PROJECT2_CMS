@@ -1,3 +1,7 @@
+import {randomUUID} from "node:crypto";
+import { LoginSession } from "./models.js";
+import {endSession} from "./auth.js";
+import {restoreNewsroom,newsroomRoutes,Category,record,notifyDesk} from "./newsroom.js";
 import "dotenv/config";
 import { fullAccessRoles, hasFullAccess } from "../src/access.js";
 import { dictionary, replaceDictionary } from "./dictionary.js";
@@ -32,7 +36,6 @@ import {
 } from "./models.js";
 import {
   allow,
-  clearSession,
   googleSignIn,
   issueSession,
   requireAuth,
@@ -41,6 +44,8 @@ import {
 import { canTransition } from "./policy.js";
 import { ingest, validSignature } from "./ingestion.js";
 import { simulatedSubmission } from "./fixtures.js";
+if(process.env.NODE_ENV==="production" && (process.env.DEMO_MODE==="true" || !process.env.SESSION_SECRET || !process.env.GOOGLE_CLIENT_ID || !process.env.CORS_ORIGIN))
+  throw Error("Production requires Google sign-in, session secret, explicit origins and demo mode off.");
 export const app = express();
 const origins = (process.env.CORS_ORIGIN || "http://localhost:5173").split(",");
 app.use(
@@ -92,6 +97,7 @@ const view = (x: any) => ({
   received: x.createdAt,
   stage: x.stage,
   priority: x.priority,
+  storyType: x.storyType || "Full Story",
   category: x.category || "General",
   labels: x.labels || [],
   dueDate: x.dueDate,
@@ -155,6 +161,7 @@ const sendLayoutFileToDrive = async (payload: {
     throw Object.assign(new Error(result?.error || "The controlled Drive upload was rejected."), { status: 502 });
   return result as { driveId: string; name: string; mimeType: string; bytes: number };
 };
+newsroomRoutes(app);
 app.get("/api/scrubber", requireAuth, allow("editor", ...fullAccessRoles),
   ar(async (_q: StaffRequest, s: any) => s.json(await dictionary())));
 app.put("/api/scrubber", requireAuth, allow(...fullAccessRoles),
@@ -251,10 +258,13 @@ app.post(
   "/api/auth/google",
   ar(async (q: any, s: any) => {
     // A failed account switch must never leave the preceding user's session active.
-    clearSession(s);
+    await endSession(q,s);
     const b = parse(z.object({ idToken: z.string().min(20) }), q.body, s);
     if (!b) return;
-    const u = await googleSignIn(b.idToken, s);
+    const u = await googleSignIn(b.idToken, s).catch(async error=>{
+      await ActivityLog.create({action:"auth.failed",targetType:"User"});
+      throw error;
+    });
     s.json({
       user: { id: String(u._id), name: u.name, role: u.role, email: u.email },
     });
@@ -271,7 +281,7 @@ app.post(
     const u = await User.findOneAndUpdate({ email: b.email, active: true, archivedAt: {$exists:false} },
       {$set:{lastLoginAt:new Date()}}, {new:true});
     if (!u) return s.status(403).json({ error: "Demo user is not approved." });
-    issueSession(s, u);
+    await issueSession(s, u);
     s.json({
       user: { id: String(u._id), name: u.name, role: u.role, email: u.email },
     });
@@ -290,8 +300,24 @@ app.post("/api/auth/username", requireAuth, ar(async (q: StaffRequest, s: any) =
     throw e;
   }
 }));
-app.post("/api/auth/logout", (_q, s) => {
-  clearSession(s).status(204).end();
+app.get("/api/security",requireAuth,allow(...fullAccessRoles),async(_q,s)=>{
+  const sessions=await LoginSession.find({expiresAt:{$gt:new Date()}}).select("user createdAt expiresAt -_id").populate("user","name role").sort({createdAt:-1});
+  const events=await ActivityLog.find({action:/^(auth|user|ingestion)\./}).populate("actor","name").sort({createdAt:-1}).limit(50);
+  const staff=await User.find({active:true}).select("name role desks");
+  const desks=await EditorialDesk.find();
+  const uncovered=desks.filter(d=>!staff.some(u=>u.role==="editor"&&u.desks.map(String).includes(String(d._id)))).map(d=>d.name);
+  const jobs=await IngestionJob.countDocuments({status:{$in:["failed","triage"]}});
+  s.json({sessions,events,uncovered,jobs,privileged:staff.filter(u=>hasFullAccess(u.role))});
+});
+app.post("/api/security/:id/revoke",requireAuth,allow(...fullAccessRoles),async(q:StaffRequest,s)=>{
+  if(!mongoose.isValidObjectId(q.params.id))return s.status(400).end();
+  await LoginSession.deleteMany({user:q.params.id});
+  await ActivityLog.create({actor:q.staff!.id,action:"auth.revoked",targetType:"User",target:q.params.id});
+  s.status(204).end();
+});
+app.post("/api/auth/logout", async (q, s) => {
+  await endSession(q,s);
+  s.status(204).end();
 });
 app.get("/api/auth/me", requireAuth, (q: StaffRequest, s) =>
   s.json({ user: q.staff }),
@@ -400,6 +426,8 @@ app.patch(
       { $set: update },
       { new: true },
     );
+    if(b.role!==undefined||b.active!==undefined||b.email!==undefined||b.desks!==undefined)
+      await LoginSession.deleteMany({user:user._id});
     await ActivityLog.create({
       actor: q.staff!.id,
       action: "user.updated",
@@ -487,6 +515,7 @@ app.get(
       z.object({
         q: z.string().max(120).optional(),
         stage: z.enum(stages).optional(),
+        category:z.string().max(80).optional(),
         excludePublished: z.enum(["true", "false"]).optional(),
         desk: z.string().optional(),
         page: z.coerce.number().int().min(1).default(1),
@@ -497,6 +526,7 @@ app.get(
     );
     if (!b) return;
     const f: any = {};
+    if(b.category) f.category=b.category;
     if (b.stage) f.stage = b.stage;
     else if (b.excludePublished === "true") f.stage = { $ne: "Published / Archived" };
     if (b.desk) f.desk = b.desk;
@@ -678,6 +708,7 @@ app.patch(
         byline: z.string().trim().max(160).optional(),
         body: z.string().max(150000).optional(),
         summary: z.string().max(500).optional(),
+        storyType:z.enum(["Advisory","Full Story"]).optional(),
         category: z.string().trim().max(80).optional(),
         labels: z.array(z.string().trim().min(1).max(40)).max(12)
           .refine(tags => new Set(tags.map(tag => tag.toLowerCase())).size === tags.length, "Duplicate tags")
@@ -717,6 +748,8 @@ app.patch(
             "This story changed while you were editing it. Reload before saving.",
           currentVersion: x.currentVersion,
         });
+    if(["Layout Submitted","Final Review","Ready for Publication","Published / Archived"].includes(x.stage) && !tagsOnly)
+      return s.status(409).json({error:"Editorial copy is locked during approval and after publication."});
     if (b.corrections) {
       const book = await dictionary();
       const scan = scanner(book.rules);
@@ -743,12 +776,32 @@ app.patch(
               "Choose an active layout artist or full-access user with access to this desk.",
           });
     }
+    const moved = b.desk && b.desk!==String(x.desk);
+    const changes:string[]=[];
+    if(moved || (b.category && b.category!==x.category)){
+      const target=await EditorialDesk.findById(b.desk||x.desk);
+      if(!target)return s.status(400).json({error:"Unknown desk."});
+      const name=b.category||x.category;
+      if(name!=="General" && !await Category.exists({name,archived:false,desks:target.slug}))
+        return s.status(400).json({error:"Choose an active category for this desk."});
+      if(moved){
+        if(!hasFullAccess(q.staff!.role) && !q.staff!.desks.includes(String(target._id)))return s.status(403).end();
+        if(!b.editor)x.editor=undefined;
+        if(!b.layoutArtist)x.layoutArtist=undefined;
+        changes.push("Routed to "+target.name);
+      }
+      if(name!==x.category)changes.push("Category: "+name);
+    }
+    if(b.storyType && b.storyType!==x.storyType)changes.push("Type: "+b.storyType);
     const previousStage = x.stage;
     const previousLayoutArtist = String(x.layoutArtist || "");
     const handoffStages = ["Received", "Pending Desk Assignment", "Desk Review", "Under Editing", "Resubmitted / Under Review", "Editorially Approved"];
     const sendToLayout = b.sendToLayout === true;
     if (sendToLayout && (!b.layoutArtist || !handoffStages.includes(x.stage)))
       return s.status(409).json({ error: "This story cannot be sent to layout from its current stage. Review its status first." });
+    if(["Assigned to Layout","Layout In Progress"].includes(x.stage) &&
+        ["headline","body","byline","deck","kicker"].some(key=>b[key]!==undefined && b[key]!==x.get(key)))
+      x.layoutCycle=randomUUID();
     if (tagsOnly) x.labels = b.labels;
     else Object.assign(x, {
       // The first editor who makes a real change takes responsibility for the story.
@@ -762,6 +815,7 @@ app.patch(
       byline: b.byline ?? x.byline,
       body: b.body ?? x.body,
       summary: b.summary ?? x.summary,
+      storyType:b.storyType ?? x.storyType,
       category: b.category ?? x.category,
       labels: b.labels ?? x.labels,
       dueDate:
@@ -771,7 +825,7 @@ app.patch(
             ? new Date(b.dueDate)
             : undefined,
     });
-    if (sendToLayout) x.stage = "Assigned to Layout";
+    if (sendToLayout) { x.stage = "Assigned to Layout"; x.layoutCycle=randomUUID(); }
     if (
       b.kicker !== undefined ||
       b.headline ||
@@ -779,7 +833,7 @@ app.patch(
       b.byline !== undefined ||
       b.body ||
       b.summary ||
-      b.category ||
+      b.storyType || b.category ||
       b.labels ||
       b.dueDate !== undefined
     ) {
@@ -800,6 +854,8 @@ app.patch(
         createdAt: revision.createdAt, changeNote: revision.changeNote, corrections: revision.corrections};
     }
     await x.save();
+    if(changes.length) await record(x,changes.join(" · "),q.staff!.id);
+    if(moved)await notifyDesk(x,changes[0]);
     if (sendToLayout) {
       await WorkflowEvent.create({ story: x._id, previousStage, nextStage: "Assigned to Layout", actor: q.staff!.id, reason: "Editor approved and sent the story to layout", version: x.currentVersion });
       await Notification.create({ recipient: b.layoutArtist, type: "layout.assigned", message: `${x.publicId} was assigned to you for layout.`, story: x._id });
@@ -837,6 +893,11 @@ app.post(
       return s
         .status(403)
         .json({ error: "That role cannot make this transition." });
+    if(["Layout Submitted","Final Review","Ready for Publication"].includes(b.stage))
+      return s.status(409).json({error:"Use the layout upload and approval actions."});
+    if(b.stage==="Published / Archived" && !await approvedLatest(x,"final"))
+      return s.status(409).json({error:"Publication requires an approved proof and latest approved final file."});
+    if(b.stage==="Assigned to Layout")x.layoutCycle=randomUUID();
     const prev = x.stage;
     x.stage = b.stage;
     if ((q.staff!.role === "editor" || hasFullAccess(q.staff!.role)) && !x.editor && !["Assigned to Layout", "Layout In Progress"].includes(prev)) x.editor = q.staff!.id as any;
@@ -950,6 +1011,7 @@ app.get(
   ar(async (q: StaffRequest, s: any) => {
     const story = await Story.findOne({ publicId: q.params.id });
     if (!story) return s.status(404).json({ error: "Story not found." });
+    if((q.staff!.role==="editor"&&!q.staff!.desks.includes(String(story.desk)))||(q.staff!.role==="layout"&&String(story.layoutArtist)!==q.staff!.id))return s.status(403).end();
     const events = await WorkflowEvent.find({ story: story._id })
       .populate("actor", "name")
       .sort({ createdAt: -1 });
@@ -1086,6 +1148,12 @@ app.post(
     });
   }),
 );
+async function approvedLatest(story:any,kind:"proof"|"final"){
+  const latest=await LayoutOutput.findOne({story:story._id}).sort({version:-1});
+  const proof=await LayoutOutput.findOne({story:story._id,kind:"proof"}).sort({version:-1});
+  const approved=(o:any)=>o && o.layoutCycle===story.layoutCycle && o.status==="approved" && o.approvedBy && o.approvedAt;
+  return approved(proof) && (kind==="proof" || (approved(latest)&&latest.kind==="final"&&latest.version>proof.version));
+}
 app.post(
   "/api/stories/:id/layout-uploads",
   requireAuth,
@@ -1115,6 +1183,7 @@ app.post(
     if (!["Assigned to Layout", "Layout In Progress"].includes(story.stage))
       return s.status(409).json({ error: "The story is not ready for a layout submission." });
 
+    if(b.kind==="final"&&!await approvedLatest(story,"proof"))return s.status(409).json({error:"Approve a proof before submitting the final file."});
     const uploaded = await sendLayoutFileToDrive({
       storyId: story.publicId,
       name: b.name,
@@ -1123,6 +1192,7 @@ app.post(
     });
     const last = await LayoutOutput.findOne({ story: story._id }).sort({ version: -1 });
     const output = await LayoutOutput.create({
+      layoutCycle:story.layoutCycle,
       story: story._id,
       creator: q.staff!.id,
       driveId: uploaded.driveId,
@@ -1189,10 +1259,12 @@ app.post(
       return s
         .status(409)
         .json({ error: "The story is not ready for a layout submission." });
+    if(b.kind==="final"&&!await approvedLatest(story,"proof"))return s.status(409).json({error:"Approve a proof before submitting the final file."});
     const last = await LayoutOutput.findOne({ story: story._id }).sort({
       version: -1,
     });
     const output = await LayoutOutput.create({
+      layoutCycle:story.layoutCycle,
       story: story._id,
       creator: q.staff!.id,
       ...b,
@@ -1262,6 +1334,8 @@ app.post(
     const latest = await LayoutOutput.findOne({ story: story._id }).sort({ version: -1 });
     if (String(latest?._id) !== String(output._id)) return s.status(409).json({ error: "Only the latest layout version can be reviewed." });
     if (!b.approved && !b.note?.trim()) return s.status(400).json({ error: "Please describe the layout changes needed." });
+    if(b.approved && (output.layoutCycle!==story.layoutCycle || (output.kind==="final"&&!await approvedLatest(story,"proof"))))
+      return s.status(409).json({error:"Request a new proof for this layout."});
     output.status = b.approved ? "approved" : "revision_requested";
     output.note = b.note || output.note;
     if (b.approved) {
@@ -1545,6 +1619,7 @@ if (process.env.VITEST !== "true")
       await User.updateMany({ role: "management" }, { $set: { role: "executive" } });
       if (process.env.DEMO_MODE === "true") await seedDemo();
       await provisionBootstrapAdmin();
+      await restoreNewsroom();
       app.listen(Number(process.env.PORT || process.env.API_PORT || 4000), () =>
         console.log("MBI API running"),
       );

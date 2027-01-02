@@ -1,11 +1,14 @@
 import {afterEach, expect, it, vi} from "vitest";
 import {OAuth2Client} from "google-auth-library";
-import {User} from "./models.js";
+import {LoginSession,ActivityLog,User} from "./models.js";
 import {googleSignIn,requireAuth} from "./auth.js";
 
 afterEach(()=>{vi.restoreAllMocks();vi.unstubAllEnvs()});
 
 it("records verified sign-in once and restricts onboarding until a username is set",async()=>{
+  vi.spyOn(LoginSession,"create").mockResolvedValue({} as any);
+  vi.spyOn(LoginSession,"exists").mockResolvedValue({} as any);
+  vi.spyOn(ActivityLog,"create").mockResolvedValue({} as any);
   vi.stubEnv("SESSION_SECRET","test-only-session");
   const user:any={_id:"staff",active:true,name:"Example",email:"staff@example.test",googleSub:"verified",role:"admin",desks:[],save:vi.fn()};
   vi.spyOn(OAuth2Client.prototype,"verifyIdToken").mockImplementation(async()=>({getPayload:()=>({sub:"verified",email:user.email,email_verified:true})}) as any);

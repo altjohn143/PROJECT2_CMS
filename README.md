@@ -52,3 +52,42 @@ For an approved real staff member, run `npm run provision:user -- staff@example.
 ## Executive and MIS administrator access
 
 The API converts existing Management accounts to Executive at startup. Executives and MIS administrators have identical full access across all desks, including staff administration, integrations, dictionary rules, editorial work, layout uploads, reports and publication. Desk selections do not restrict this role. Workflow order, active-account checks and last-administrator protections still apply.
+
+## Newsroom migration
+
+Startup adds missing FluentPress desks and categories by slug. It preserves existing desks, category edits, stories and staff permissions. The four earlier desks remain separate. Executive and MIS Admin can assign new desks under MIS admin and map categories to the earlier desks under Story categories. Archive a category to retain existing classifications. Reassign its stories before renaming it.
+
+Approved senders can put these optional lines at the very beginning of an email.
+
+    Story type: Advisory
+    Routing desk: sports-team
+    Suggested category: Basketball
+    Suggested tags: Urgent
+
+    Game tomorrow at 6 p.m.
+
+A reporter’s configured desk takes priority, followed by the supplied desk, a unique category desk when no desk is requested, and the original Business fallback. Categories outside the chosen desk fall back to General. Follow-ups stay on the existing story. Without a type header, new stories default to Full Story. The original submission remains available separately. Template headings append to the draft and should be edited or removed before publishing.
+## Release and recovery checklist
+
+Run the build, then run the local drill from the repository root with Chrome and mongod installed.
+
+```sh
+npm run build
+node --import tsx scripts/newsroom-drill.mjs
+```
+
+The drill uses a new loopback MongoDB directory and a disposable Chrome profile. It exercises demo onboarding, the admin session list, proof and final review through local API requests, publication confirmation in Chrome, and session revocation. It exports nonempty synthetic collections except login sessions as extended JSON and checks document equality in a second database. It does not verify production snapshots, indexes, Drive files, Google identity, or email delivery. Temporary MongoDB files remain under the OS temporary directory.
+
+### Before deployment
+
+- Confirm the Vercel project, frontend commit, API rewrite and matching Render API release. Set production mode, disable demo mode, configure approved HTTPS origins, Google client ID, a strong session secret and the ingestion and upload integrations. Confirm the provider logs and alert destinations.
+- Deploy the frontend and API together. Existing cookies without a server-side session require sign-in again. Verify Google login with an approved test identity, desk access, Drive permissions, notification delivery and logout.
+- Review full-access staff and unassigned desks under MIS admin, Security and audit. Verify assignments against an authorized roster. Review historical exceptions IN-8741603 and IN-7667316 against original proofs before making any record corrections.
+- For ingestion incidents, check Sync status. Flagging a retry records a request. Check sender approval and quota, then reprocess the original message with its original ID through the authorized mail integration. Confirm one linked submission and a successful job.
+
+### Production recovery drill
+
+1. Confirm a recent encrypted provider snapshot, retention, backup operator access and the newsroom's recovery time and data loss targets. Record snapshot identifier and UTC time. Retain independent copies of linked Drive assets under the organization’s recovery policy.
+2. Restore to a separate private database with fresh credentials. Keep email, uploads, webhooks, demo mode and scheduled jobs off. Never point the drill at the live database.
+3. Compare collection counts, indexes, story versions, assignment references, approvals and attachment metadata against the snapshot inventory. Remove restored sessions in the isolated copy before testing. Verify a sample of the referenced Drive assets separately.
+4. Record elapsed time, gaps and sign-off. Retain production unchanged. Require an approved recovery window and rollback plan before any cutover.
