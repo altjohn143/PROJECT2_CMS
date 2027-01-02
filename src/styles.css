@@ -549,3 +549,15 @@ dialog.staff-layer {
   .storytop {flex-direction:column}
   .storytop .story-actions {max-width:100%}
 }
+
+.mail-sidebar .workspace-icon {position:relative;flex:none}
+.workspace-icon .workspace-count {
+  position:absolute; top:-10px; right:calc(100% - 6px);
+  display:grid; place-items:center; min-width:17px; height:17px; padding:0 4px;
+  border-radius:12px; background:#c85f12; color:white; box-shadow:0 0 0 2px white;
+  font:700 10px/1 system-ui; font-variant-numeric:tabular-nums;
+}
+@media(max-width:1000px){
+  .mail-sidebar nav a:has(.workspace-count){padding-left:18px}
+  .workspace-icon .workspace-count{top:-7px}
+}

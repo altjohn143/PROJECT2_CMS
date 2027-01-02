@@ -1003,14 +1003,17 @@ app.post(
 app.get(
   "/api/notifications",
   requireAuth,
-  ar(async (q: StaffRequest, s: any) =>
-    s.json(
-      await Notification.find({ recipient: q.staff!.id })
-        .populate("story", "publicId headline")
-        .sort({ createdAt: -1 })
-        .limit(30),
-    ),
-  ),
+  ar(async (q: StaffRequest, s: any) => {
+    const recipient = q.staff!.id;
+    const recent = await Notification.find({recipient}).sort({createdAt:-1}).limit(30);
+    if (q.query.includeUnread === "true" && recent.length === 30) {
+      const older = await Notification.find({
+        recipient, readAt:null, _id:{$nin:recent.map(item=>item._id)},
+      }).sort({createdAt:-1});
+      recent.push(...older);
+    }
+    s.json(await Notification.populate(recent,{path:"story",select:"publicId headline storyType stage fullReceivedAt"}));
+  }),
 );
 app.patch(
   "/api/notifications/read-all",

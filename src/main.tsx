@@ -125,7 +125,7 @@ type CmsNotification = {
   message: string;
   readAt?: string;
   createdAt: string;
-  story?: { publicId: string; headline: string };
+  story?: { publicId: string; headline: string; storyType?: string; stage?: Stage; fullReceivedAt?: string };
 };
 type AttachmentPreview = {
   name: string;
@@ -355,25 +355,41 @@ function NewsroomSkeleton({ kind = "page" }: { kind?: "page" | "board" | "login"
   if (kind === "board") return <div className="skeleton-page skeleton-board" aria-label="Loading workflow board"><div className="skeleton s-kicker" /><div className="skeleton s-heading" /><div className="skeleton-lanes">{Array.from({ length: 4 }).map((_, lane) => <section key={lane}><div className="skeleton s-line" /><div className="skeleton s-card" /><div className="skeleton s-card short-card" /></section>)}</div></div>;
   return <div className="skeleton-page" aria-label="Loading newsroom content"><div className="skeleton s-kicker" /><div className="skeleton s-heading" /><div className="skeleton-metrics">{Array.from({ length: 5 }).map((_, i) => <div className="skeleton s-metric" key={i} />)}</div><div className="skeleton s-wide" /><div className="skeleton s-wide short" /><div className="skeleton s-wide" /></div>;
 }
-function Notifications() {
-  const [items, setItems] = useState<CmsNotification[]>([]);
+function notificationPath(item:CmsNotification,role:Role) {
+  if (item.story?.stage==="Published / Archived") return "/published";
+  if (role==="layout") return "/layout";
+  if (item.story?.storyType==="Advisory") return "/advisories";
+  if (item.type==="story.routed") return item.story?.fullReceivedAt ? "/advisories" : "/submissions";
+  if (item.type.startsWith("layout.") && item.type!=="layout.submitted" && hasFullAccess(role)) return "/layout";
+  if (item.type.startsWith("workflow.") || item.type.startsWith("layout.")) return "/board";
+  if (item.type.startsWith("comment.")) return "/submissions";
+  return "/";
+}
+function Notifications({items,setItems}:{items:CmsNotification[];setItems:React.Dispatch<React.SetStateAction<CmsNotification[]>>}) {
   const [open, setOpen] = useState(false);
-  const load = () => api<CmsNotification[]>("/notifications").then(setItems).catch(() => undefined);
+  const sequence=React.useRef(0);
+  const load = async () => {
+    const request=++sequence.current;
+    const data=await api<CmsNotification[]>("/notifications?includeUnread=true").catch(()=>null);
+    if(data && request===sequence.current)setItems(data);
+  };
   useEffect(() => {
     load();
     const refresh = () => { if (document.visibilityState === "visible") void load(); };
     const timer = window.setInterval(refresh, 5_000);
     window.addEventListener("mbi:notifications-refresh", refresh);
     document.addEventListener("visibilitychange", refresh);
-    return () => { window.clearInterval(timer); window.removeEventListener("mbi:notifications-refresh", refresh); document.removeEventListener("visibilitychange", refresh); };
+    return () => { sequence.current++; window.clearInterval(timer); window.removeEventListener("mbi:notifications-refresh", refresh); document.removeEventListener("visibilitychange", refresh); };
   }, []);
   const unread = items.filter((item) => !item.readAt);
   const markRead = async (id: string) => {
     await api(`/notifications/${id}/read`, { method: "PATCH" });
+    sequence.current++;
     setItems((current) => current.map((item) => item._id === id ? { ...item, readAt: new Date().toISOString() } : item));
   };
   const markAllRead = async () => {
     await api("/notifications/read-all", { method: "PATCH" });
+    sequence.current++;
     setItems((current) => current.map((item) => ({ ...item, readAt: item.readAt || new Date().toISOString() })));
   };
   return <div className="notification-menu">
@@ -423,6 +439,7 @@ function ChooseUsername({user, done, logout}: {user:Person; done:(u:Person)=>voi
 
 function Shell() {
   const [u, setU] = useState<Person>();
+  const [notifications,setNotifications]=useState<CmsNotification[]>([]);
   const [sessionChecked, setSessionChecked] = useState(false);
   const [sessionNotice, setSessionNotice] = useState("");
   const [confirmSignOut, setConfirmSignOut] = useState(false);
@@ -430,6 +447,7 @@ function Shell() {
   const clearWorkspace = () => {
     setConfirmSignOut(false);
     setU(undefined);
+    setNotifications([]);
     // A replacement navigation unmounts the previous user's route and prevents
     // their deep-linked workspace page being handed to the next sign-in.
     navigate("/", { replace: true });
@@ -495,6 +513,12 @@ function Shell() {
     }
   };
   if (!u.username) return <ChooseUsername user={u} done={setU} logout={out}/>;
+  const counts:Record<string,number>={};
+  for(const item of notifications) {
+    if(item.readAt)continue;
+    const path=notificationPath(item,u.role);
+    counts[path]=(counts[path]||0)+1;
+  }
   const links =
     u.role === "editor"
       ? [
@@ -519,7 +543,7 @@ function Shell() {
           <span>MBI</span> Newsroom
         </Link>
         <div className="mail-topbar-title">Malaya Business Insights</div>
-        <Notifications />
+        <Notifications key={u.id} items={notifications} setItems={setNotifications}/>
         <button className="signout" onClick={() => setConfirmSignOut(true)}>
           Sign out
         </button>
@@ -531,8 +555,11 @@ function Shell() {
           <p className="mail-sidebar-label">Workspace</p>
           <nav>
             {workspaceLinks.map(([label, path]) => (
-              <Link key={path} to={path}>
-                <span aria-hidden="true">{label === "Overview" ? "▦" : label === "Settings" ? "⚙" : "▤"}</span>
+              <Link key={path} to={path} aria-label={counts[path] ? `${label}, ${counts[path]} unread` : label}>
+                <span className="workspace-icon" aria-hidden="true">
+                  {label === "Overview" ? "▦" : label === "Settings" ? "⚙" : "▤"}
+                  {!!counts[path] && <b className="workspace-count">{counts[path]>9?"9+":counts[path]}</b>}
+                </span>
                 {label}
               </Link>
             ))}
