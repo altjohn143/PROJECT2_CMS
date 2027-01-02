@@ -272,3 +272,12 @@ main.skeleton-login{max-width:none!important;margin:0!important;padding:clamp(35
   .staff-footer nav { gap: 8px; justify-content: center; font-size: 12px; }
   .staff-footer button { padding: 10px 8px; }
 }
+
+.story-tags .tag-entry{flex-wrap:nowrap}
+.story-tags .tag-entry input{flex:1}
+.story-tags .tag-entry button{width:auto;padding:6px 12px}
+.story-tags .status{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.story-tags button.tag-option{width:auto;padding:6px 9px;border:1px solid #d6dce0;border-radius:6px;background:#fff;color:#394853;font:inherit;font-size:12px;line-height:1.35}
+.story-tags button.tag-option:hover:enabled,.story-tags button.tag-option:focus-visible{color:var(--role-accent);border-color:currentColor}
+.story-tags button:disabled{opacity:.55;cursor:default}
+.story-tags small[role=alert]{color:#a02d26}

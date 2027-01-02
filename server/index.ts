@@ -1,4 +1,6 @@
 import "dotenv/config";
+import { dictionary, replaceDictionary } from "./dictionary.js";
+import { parseRules, scanner } from "../src/scrubber.js";
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
@@ -151,6 +153,19 @@ const sendLayoutFileToDrive = async (payload: {
     throw Object.assign(new Error(result?.error || "The controlled Drive upload was rejected."), { status: 502 });
   return result as { driveId: string; name: string; mimeType: string; bytes: number };
 };
+app.get("/api/scrubber", requireAuth, allow("admin", "management", "editor"),
+  ar(async (_q: StaffRequest, s: any) => s.json(await dictionary())));
+app.put("/api/scrubber", requireAuth, allow("admin"),
+  ar(async (q: StaffRequest, s: any) => {
+    const b = parse(z.object({ entries: z.string().max(1100000), version: z.number().int().nonnegative() }), q.body, s);
+    if (!b) return;
+    let rules;
+    try { rules = parseRules(b.entries); }
+    catch (e) { return s.status(400).json({error: (e as Error).message}); }
+    const saved = await replaceDictionary(b.entries, b.version, q.staff!.id);
+    if (!saved) return s.status(409).json({error: "Dictionary changed. Reload before editing."});
+    s.json({rules, version: saved.version});
+  }));
 app.get("/api/health", (_q, s) =>
   s.json({
     ok: true,
@@ -530,13 +545,14 @@ app.get(
         .sort({ version: -1 }),
       Submission.findOne({ story: x._id })
         .sort({ receivedAt: 1 })
-        .select("sender subject body receivedAt"),
+        .select("sender subject body receivedAt scrubberMatches"),
     ]);
     s.json({
       ...view({ ...x.toObject(), attachmentCount: attachments.length }),
       sourceSubmission: source
         ? {
             sender: source.sender,
+            scrubberMatches: source.scrubberMatches,
             subject: source.subject,
             body: source.body,
             receivedAt: source.receivedAt,
@@ -550,7 +566,8 @@ app.get(
       attachmentFiles: attachments,
       revisions: revisions.map((r: any) => ({
         version: r.version,
-        editor: r.editor.name,
+        editor: r.editor?.name || "Former staff",
+        corrections: q.staff!.role === "layout" ? undefined : r.corrections,
         createdAt: r.createdAt,
         changeNote: r.changeNote,
       })),
@@ -640,7 +657,7 @@ app.get(
 app.patch(
   "/api/stories/:id",
   requireAuth,
-  allow("editor"),
+  allow("editor", "layout"),
   ar(async (q: StaffRequest, s: any) => {
     const b = parse(
       z.object({
@@ -651,9 +668,15 @@ app.patch(
         body: z.string().max(150000).optional(),
         summary: z.string().max(500).optional(),
         category: z.string().trim().max(80).optional(),
-        labels: z.array(z.string().trim().min(1).max(40)).max(12).optional(),
+        labels: z.array(z.string().trim().min(1).max(40)).max(12)
+          .refine(tags => new Set(tags.map(tag => tag.toLowerCase())).size === tags.length, "Duplicate tags")
+          .optional(),
         dueDate: z.string().datetime().nullable().optional(),
         changeNote: z.string().max(500).optional(),
+        corrections: z.array(z.object({
+          from: z.string().min(1).max(100), to: z.string().min(1).max(300),
+        })).min(1).max(500).optional(),
+        dictionaryVersion: z.number().int().nonnegative().optional(),
         editor: z.string().optional(),
         layoutArtist: z.string().optional(),
         sendToLayout: z.boolean().optional(),
@@ -667,7 +690,11 @@ app.patch(
     if (!b) return;
     const x = await Story.findOne({ publicId: q.params.id });
     if (!x) return s.status(404).json({ error: "Story not found." });
-    if (!q.staff!.desks.includes(String(x.desk)))
+    const layout = q.staff!.role === "layout";
+    if (layout && (String(x.layoutArtist) !== q.staff!.id || !b.labels ||
+        Object.keys(q.body).some(key => !["labels", "expectedVersion"].includes(key))))
+      return s.status(403).json({ error: "Layout artists can only update tags on their assigned stories." });
+    if (!layout && !q.staff!.desks.includes(String(x.desk)))
       return s.status(403).json({ error: "Not permitted for this desk." });
     if (b.desk && !q.staff!.desks.includes(b.desk))
       return s.status(403).json({ error: "You can only route stories to your permitted desks." });
@@ -679,6 +706,13 @@ app.patch(
             "This story changed while you were editing it. Reload before saving.",
           currentVersion: x.currentVersion,
         });
+    if (b.corrections) {
+      const book = await dictionary();
+      const scan = scanner(book.rules);
+      if (!b.body || book.version !== b.dictionaryVersion || b.corrections.some(
+        (item: {from: string; to: string}) => !scan(item.from).some(hit => hit.from === item.from && hit.to === item.to)
+      )) return s.status(409).json({ error: "Rules changed or invalid correction. Reload and review again." });
+    }
     if (b.editor) {
       const u = await User.findById(b.editor);
       if (!u?.active || u.role !== "editor" || !u.desks.map(String).includes(b.desk || String(x.desk)))
@@ -704,7 +738,8 @@ app.patch(
     const sendToLayout = b.sendToLayout === true;
     if (sendToLayout && (!b.layoutArtist || !handoffStages.includes(x.stage)))
       return s.status(409).json({ error: "This story cannot be sent to layout from its current stage. Review its status first." });
-    Object.assign(x, {
+    if (layout) x.labels = b.labels!;
+    else Object.assign(x, {
       // The first editor who makes a real change takes responsibility for the story.
       editor: b.editor ?? x.editor ?? q.staff!.id,
       layoutArtist: b.layoutArtist ?? x.layoutArtist,
@@ -738,7 +773,7 @@ app.patch(
       b.dueDate !== undefined
     ) {
       x.currentVersion++;
-      await StoryRevision.create({
+      const revision = await StoryRevision.create({
         story: x._id,
         version: x.currentVersion,
         kicker: x.kicker,
@@ -747,8 +782,11 @@ app.patch(
         deck: x.deck,
         byline: x.byline,
         editor: q.staff!.id,
-        changeNote: b.changeNote || "Editorial update",
+        corrections: b.corrections,
+        changeNote: layout ? "Layout tags updated" : b.changeNote || "Editorial update",
       });
+      s.locals.revision = {version: revision.version, editor: q.staff!.name,
+        createdAt: revision.createdAt, changeNote: revision.changeNote, corrections: revision.corrections};
     }
     await x.save();
     if (sendToLayout) {
@@ -764,7 +802,7 @@ app.patch(
       target: x._id,
       safeMetadata: { fields: Object.keys(b) },
     });
-    s.json(view(await x.populate("desk editor layoutArtist", "name")));
+    s.json({...view(await x.populate("desk editor layoutArtist", "name")), revision: s.locals.revision});
   }),
 );
 app.post(

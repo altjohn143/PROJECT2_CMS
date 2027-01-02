@@ -18,6 +18,8 @@ import { Document as WordDocument, Packer, Paragraph, TextRun, HeadingLevel, Pag
 import "./styles.css";
 import "./mailroom-fix.css";
 import "./login.css";
+import { DictionaryPage, Highlights, Review } from "./ScrubberPanel";
+import type { Rule } from "./scrubber";
 const useEffect = (
   effect: () => void | Promise<void> | (() => void),
   deps?: React.DependencyList,
@@ -75,6 +77,7 @@ type Story = {
   summary: string;
   comments?: { author: string; text: string; time: string }[];
   revisions?: {
+    corrections?: Rule[];
     version: number;
     editor: string;
     createdAt: string;
@@ -88,6 +91,7 @@ type Story = {
     kind?: string;
   }[];
   sourceSubmission?: {
+    scrubberMatches?: number;
     sender?: { name?: string; email?: string };
     subject: string;
     body: string;
@@ -446,7 +450,8 @@ function Shell() {
               ["Reports", "/reports"],
               ["MIS admin", "/admin"],
             ];
-  const workspaceLinks = [["Overview", "/"], ...links, ["Published / Archived", "/published"], ["Settings", "/settings"]];
+  const workspaceLinks = [["Overview", "/"], ...links, ["Published / Archived", "/published"],
+    ...(u.role === "layout" ? [] : [["Editorial Scrubber", "/scrubber"]]), ["Settings", "/settings"]];
   return (
     <div className={`role-shell role-${u.role}`}>
       <header className="mail-topbar">
@@ -506,6 +511,7 @@ function Shell() {
             path="/admin"
             element={u.role === "admin" ? <Admin /> : <Navigate to="/" />}
           />
+          {u.role !== "layout" && <Route path="/scrubber" element={<DictionaryPage api={api} admin={u.role === "admin"} />} />}
           <Route path="/settings" element={<Settings u={u} />} />
           <Route path="*" element={<Navigate to="/" />} />
           </Routes>
@@ -714,6 +720,76 @@ function FloatingNotice({ message, error, dismiss }: { message: string; error: b
   useEffect(() => { if (!message) return; const timer = window.setTimeout(dismiss, 5000); return () => window.clearTimeout(timer); }, [message, error]);
   return message ? createPortal(<div className={`story-toast ${error ? "story-toast-error" : "story-toast-success"}`} role={error ? "alert" : "status"}><span>{message}</span><button type="button" aria-label="Dismiss notification" onClick={dismiss}>×</button></div>, document.body) : null;
 }
+const suggestedTags = [
+  "APPROVED", "Archived", "Assigned to Layout", "Awaiting Review",
+  "Breaking News", "Digital Edition", "Done Layout", "For Online Posting", "For Print Only",
+];
+
+function StoryTags({ story, role, update, readOnly = false }: {
+  readOnly?: boolean;
+  story: Story;
+  role: Role;
+  update: (story: Story) => void;
+}) {
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const tags = story.labels || [];
+  const editable = !readOnly && (role === "editor" || role === "layout");
+  const has = (name: string) => tags.some(tag => tag.toLowerCase() === name.toLowerCase());
+  const full = tags.length >= 12;
+
+  async function change(labels: string[], clear = false) {
+    setError("");
+    try {
+      if (role === "layout") {
+        setBusy(true);
+        const saved = await api<Story>("/stories/" + story.id, {
+          method: "PATCH",
+          body: JSON.stringify({ labels, expectedVersion: story.versions }),
+        });
+        update({ ...story, labels: saved.labels, versions: saved.versions });
+      } else update({ ...story, labels });
+      if (clear) setDraft("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save tags.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function add() {
+    const name = draft.trim();
+    if (!name || busy || full) return;
+    if (has(name)) return setError("This tag is already on the story.");
+    change([...tags, name], true);
+  }
+
+  return <div className="story-tags" aria-busy={busy}>
+    <strong>Tags · {tags.length}/12</strong>
+    {tags.length > 0 && <div>{tags.map(tag => <span className="status" key={tag}>
+      {tag}{editable && <button type="button" disabled={busy} aria-label={`Remove ${tag}`}
+        onClick={() => change(tags.filter(item => item !== tag))}>×</button>}
+    </span>)}</div>}
+    {editable && <>
+      <div className="tag-entry">
+        <input aria-label="Add a tag" placeholder="Custom tag" maxLength={40} value={draft}
+          disabled={busy || full} onChange={e => { setDraft(e.target.value); setError(""); }}
+          onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); add(); } }} />
+        <button type="button" disabled={busy || full || !draft.trim()} onClick={add}>Add</button>
+      </div>
+      <strong>Suggested tags</strong>
+      <div>{suggestedTags.filter(tag => !has(tag)).map(tag =>
+        <button className="tag-option" type="button" key={tag} disabled={busy || full}
+          onClick={() => change([...tags, tag])}>+ {tag}</button>)}</div>
+      <small role="status">{full && "Remove a tag to add another. "}
+        {busy ? "Saving tags…" : role === "layout" ? "Tags save automatically." : "Select Save version to save tags."}
+      </small>
+      {error && <small role="alert">{error}</small>}
+    </>}
+  </div>;
+}
+
 function StoryPage({ u }: { u: Person }) {
   const { id } = useParams();
   const [s, setS] = useState<Story>(),
@@ -735,7 +811,7 @@ function StoryPage({ u }: { u: Person }) {
     return () => window.clearTimeout(timer);
   }, [note, noticeError]);
   const ed = useEditor({
-    extensions: [StarterKit, NewspaperPage],
+    extensions: [StarterKit, NewspaperPage, Highlights],
     content: "<p></p>",
     editable: u.role === "editor",
     editorProps: { attributes: { class: "tiptap-content" } },
@@ -754,17 +830,17 @@ function StoryPage({ u }: { u: Person }) {
     if (["editor", "management"].includes(u.role) && id) api<Output[]>(`/stories/${id}/layout-outputs`).then(setReviewOutputs).catch(() => setReviewOutputs([]));
   };
   useEffect(load, [id, ed, s?.deskId]);
-  const save = async (auto = false, handoff = false) => {
-    if (!s || !ed) return;
+  const save = async (auto = false, handoff = false, review?: {html:string; corrections:Rule[]; version:number}) => {
+    if (!s || !ed) return false;
     if (savingRef.current) {
       if (!auto) showNotice("A save is already in progress. Please wait.");
-      return;
+      return false;
     }
     savingRef.current = true;
     if (!auto) { setManualSaving(true); setN(""); }
-    const savedBody = ed.getHTML();
+    const savedBody = review?.html ?? ed.getHTML();
     try {
-      const next = await api<Story>("/stories/" + s.id, {
+      const next = await api<Story & {revision?: NonNullable<Story["revisions"]>[number]}>("/stories/" + s.id, {
         method: "PATCH",
         body: JSON.stringify({
           kicker: s.kicker,
@@ -782,13 +858,18 @@ function StoryPage({ u }: { u: Person }) {
           desk: s.deskId,
           labels: s.labels || [],
           expectedVersion: s.versions,
-          changeNote: auto ? "Autosaved editorial draft" : "Editorial update",
+          corrections: review?.corrections,
+          dictionaryVersion: review?.version,
+          changeNote: review ? "Editorial Scrubber" : auto ? "Autosaved editorial draft" : "Editorial update",
         }),
       });
-      setS((current) => current ? { ...current, ...next, body: savedBody } : current);
+      setS((current) => current?.id === s.id ? { ...current, ...next, labels: current.labels, body: savedBody,
+        revisions: next.revision ? [next.revision, ...(current.revisions || [])] : current.revisions } : current);
       if (!auto) showNotice(next.stage === "Assigned to Layout" && s.stage !== "Assigned to Layout" ? "Story saved and sent to the layout artist." : "Version saved.");
+      return true;
     } catch (e) {
       showNotice(e instanceof Error ? e.message : "Save failed", true);
+      return false;
     } finally {
       savingRef.current = false;
       if (!auto) setManualSaving(false);
@@ -916,6 +997,8 @@ function StoryPage({ u }: { u: Person }) {
         <article>
           {u.role === "editor" && <><Tools e={ed} /><div className="page-marker-tools"><label htmlFor="newspaper-page">Newspaper page</label><input id="newspaper-page" placeholder="e.g. A1 or A3" maxLength={10} /><button type="button" onClick={() => { const input = document.getElementById("newspaper-page") as HTMLInputElement; const page = input.value.trim().toUpperCase(); if (!/^[A-Z]{1,3}[0-9]{1,3}$/.test(page)) { showNotice("Enter a page such as A1 or A3.", true); return; } ed?.chain().focus().insertContent({ type: "newspaperPage", attrs: { page } }).run(); input.value = ""; }}>Insert page marker</button><small>Place the cursor where this newspaper page begins, then save the story.</small></div></>}
           {u.role === "editor" && <div className="page-marker-guide"><strong>How to assign newspaper pages</strong><ol><li>Click in the story where the page begins. For the first page, click before the first paragraph.</li><li>Enter a page such as A1 above, then select <b>Insert page marker</b>.</li><li>For a continuation, click where it begins and insert another marker, such as A3.</li><li>Select <b>Save version</b>. The layout artist can then copy each marked section.</li></ol><small>These markers are instructions for the layout team; they do not automatically determine how much text fits on a newspaper page.</small></div>}
+          {u.role === "editor" && ed && <Review key={s.id} api={api} editor={ed}
+            commit={(html, corrections, version)=>save(false,false,{html,corrections,version})}/>}
           <EditorContent editor={ed} />
           <div className="editor-foot">
             <span>
@@ -971,7 +1054,7 @@ function StoryPage({ u }: { u: Person }) {
                 }
               />
             </label>
-            <div className="story-tags"><strong>Tags</strong><div>{(s.labels || []).map((tag) => <span className="status" key={tag}>{tag}{u.role === "editor" && <button type="button" aria-label={`Remove ${tag}`} onClick={() => setS({ ...s, labels: s.labels.filter((item) => item !== tag) })}> ×</button>}</span>)}</div>{u.role === "editor" && <input aria-label="Add a tag" placeholder="Type a tag and press Enter" maxLength={40} onKeyDown={(event) => { if (event.key !== "Enter") return; event.preventDefault(); const value = event.currentTarget.value.trim(); if (value && (s.labels || []).length < 12 && !(s.labels || []).some((tag) => tag.toLowerCase() === value.toLowerCase())) setS({ ...s, labels: [...(s.labels || []), value] }); event.currentTarget.value = ""; }} />}<small>Examples: For printing, Online, Urgent. Save your changes.</small></div>
+            <StoryTags key={s.id} story={s} role={u.role} update={setS} />
             <label>
               Editor
               <select
@@ -1036,6 +1119,7 @@ function StoryPage({ u }: { u: Person }) {
               <p className="sideitem" key={x.version}>
                 v{x.version} · {x.editor}
                 <small>{x.changeNote}</small>
+                {!!x.corrections?.length && <small>{new Date(x.createdAt).toLocaleString()} · {x.corrections.map(c=>c.from+" → "+c.to).join(", ")}</small>}
               </p>
             ))}
           </section>
@@ -1047,6 +1131,7 @@ function StoryPage({ u }: { u: Person }) {
                 <small>{s.sourceSubmission.sender?.email}</small>
               </p>
               <p className="source-subject">{s.sourceSubmission.subject}</p>
+              {s.sourceSubmission.scrubberMatches != null && <small>{s.sourceSubmission.scrubberMatches} dictionary matches on receipt</small>}
               <pre>{s.sourceSubmission.body}</pre>
             </details>
           )}
@@ -1339,7 +1424,11 @@ function Layout({ u }: { u: Person }) {
               <h3>Newspaper page assignments</h3>
               <p className="hint">Select <b>Copy section</b> beside a page, then paste its text into your layout. Text before the first marker appears as “Unassigned beginning.” Markers are editorial instructions; final fit depends on the newspaper layout.</p>
               {newspaperSections.map((section, index) => <div className="newspaper-section" key={`${section.page}-${index}`}><strong>{section.page}</strong><button type="button" onClick={() => copySection(section.html)}>Copy section</button></div>)}
-              {(s.labels || []).map((tag) => <span className="status" key={tag}>{tag}</span>)}
+              <StoryTags key={s.id} story={s} role={u.role} readOnly={u.role !== "layout"}
+                update={next => {
+                  setRows(items => items.map(item => item.id === next.id ? next : item));
+                  setS(current => current?.id === next.id ? next : current);
+                }} />
               <p>{s.summary || text(s.body).slice(0, 250)}</p>
               <Link to={"/stories/" + s.id}>Open editorial package</Link>
               <h3>Layout versions</h3>
