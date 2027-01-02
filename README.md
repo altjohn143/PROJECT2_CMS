@@ -91,3 +91,9 @@ The drill uses a new loopback MongoDB directory and a disposable Chrome profile.
 2. Restore to a separate private database with fresh credentials. Keep email, uploads, webhooks, demo mode and scheduled jobs off. Never point the drill at the live database.
 3. Compare collection counts, indexes, story versions, assignment references, approvals and attachment metadata against the snapshot inventory. Remove restored sessions in the isolated copy before testing. Verify a sample of the referenced Drive assets separately.
 4. Record elapsed time, gaps and sign-off. Retain production unchanged. Require an approved recovery window and rollback plan before any cutover.
+
+## Advisory Desk
+
+Start a new email thread with the first line `Story type: Advisory`. Editors can reserve a page, set the expected filing time in Manila time and select **Review and await full story**. The desk refreshes every minute and flags overdue items. Page reservations are planning notes. Cancellation preserves the record and stops conversion.
+
+To file the article, reply in that thread from the original approved address. Start with `Story type: Full Story`, leave a blank line, then paste the article without quoted history. The CMS retains the story ID and editorial details, records the conversion and starts the full story at Received. Ordinary replies do not convert it. Deploy the backend and frontend and update the installed Gmail script as described in apps-script/README.md.

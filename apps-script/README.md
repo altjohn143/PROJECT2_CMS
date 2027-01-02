@@ -19,7 +19,7 @@ This project is intentionally **inactive by default**. It contains no inbox addr
 
 ### Quota-safe batching
 
-`syncSubmissions` reads a maximum of three new threads by default (never more than five). After every thread imports successfully, it adds `MBI_PROCESSED`; future runs query only `MBI_SUBMISSIONS` threads without that processed label. This avoids repeatedly reading the complete submission label. Leave the original `MBI_SUBMISSIONS` label in place as the source-audit label. If an API request fails, the thread is not marked processed and can be retried safely after the failure is resolved.
+`syncSubmissions` reads a maximum of three new threads by default (never more than five). After every thread imports successfully, it adds `MBI_PROCESSED`; the new-submission search queries only `MBI_SUBMISSIONS` threads without that processed label. This avoids repeatedly reading the complete submission label. Leave the original `MBI_SUBMISSIONS` label in place as the source-audit label. If an API request fails, the thread is not marked processed and can be retried safely after the failure is resolved.
 
 ## Google Cloud and API requirements
 
@@ -43,3 +43,9 @@ The shared secret authenticates the private server call. Keep the Drive folder r
 ## Production migration
 
 Replace only Script Properties (mailbox-owned script, Drive folder ID, API URL, sender list, and secret). No source-code change is needed. Use company-owned Workspace resources before production.
+
+### Advisory replies
+
+After deploying the API, update Code.gs in the installed Apps Script project. New advisory imports register their Gmail thread for follow-up even when processed. Each run also checks a rotating batch of up to BATCH_SIZE watched threads. The existing per-message receipt prevents duplicate imports. Removing the submission label stops watching a thread. A reply after cancellation also clears its watch. For older advisories, ensure the reply is picked up by the submission filter or remove the processed label for one run.
+
+Reply from the original approved address in the same thread. Start with Story type: Full Story on its own line, leave a blank line, and paste the article. Remove quoted history. Attachments alone do not trigger conversion.

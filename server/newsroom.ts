@@ -20,11 +20,11 @@ export async function restoreNewsroom(){
   })));
 }
 export async function notifyDesk(story:any,reason:string){
-  const people=await User.find({active:true,$or:[{role:"editor",desks:story.desk},{role:{$in:[...fullAccessRoles]}}]}).select("_id");
+  const people=await User.find({active:true,$or:[...(story.editor?[{_id:story.editor}]:[]),{role:"editor",desks:story.desk},{role:{$in:[...fullAccessRoles]}}]}).select("_id");
   await Notification.insertMany(people.map(p=>({recipient:p._id,story:story._id,type:"story.routed",message:story.publicId+" · "+reason})));
 }
 export async function record(story:any,reason:string,actor?:string){
-  await WorkflowEvent.create({story:story._id,previousStage:story.stage,nextStage:story.stage,version:story.currentVersion,actor,reason});
+  await WorkflowEvent.create({story:story._id,previousStage:story.stage,nextStage:story.stage,version:story.currentVersion,systemEvent:!actor,actor,reason});
 }
 export function newsroomRoutes(app:Express){
   app.get("/api/categories",requireAuth,async (q:StaffRequest,s)=>{

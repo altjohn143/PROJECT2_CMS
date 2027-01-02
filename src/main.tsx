@@ -59,6 +59,11 @@ type Person = {
 };
 type Story = {
   storyType:string;
+  advisoryState?:"Received"|"Awaiting"|"Converted"|"Cancelled";
+  reservedPage?:string;
+  expectedAt?:string;
+  fullReceivedAt?:string;
+  originalAdvisory?:string;
   id: string;
   dbId: string;
   kicker: string;
@@ -505,7 +510,7 @@ function Shell() {
               ["Reports", "/reports"],
               ["MIS admin", "/admin"],
             ];
-  const workspaceLinks = [["Overview", "/"], ...links, ["Story categories","/categories"], ["Published / Archived", "/published"],
+  const workspaceLinks = [["Overview", "/"], ...links, ...(u.role==="layout"?[]:[["Advisory Desk","/advisories"]]), ["Story categories","/categories"], ["Published / Archived", "/published"],
     ...(u.role === "layout" ? [] : [["Editorial Scrubber", "/scrubber"]]), ["Settings", "/settings"]];
   return (
     <div className={`role-shell role-${u.role}`}>
@@ -536,6 +541,7 @@ function Shell() {
         </aside>
         <main className="workspace-main">
           <Routes key={u.id}>
+          {u.role!=="layout"&&<Route path="/advisories" element={<AdvisoryDesk/>}/>}
           <Route path="/categories" element={<Catalog api={api} manage={hasFullAccess(u.role)}/>}/>
           <Route path="/" element={<Dashboard u={u} />} />
           <Route
@@ -660,12 +666,61 @@ function Dashboard({ u }: { u: Person }) {
           <Link to={u.role === "layout" ? "/layout" : "/submissions"}>View all</Link>
         </div>
         <div className="latest-work-list">
-          {(d.latestWork || []).map((story: Story) => <Link className="latest-work-row" to={`/stories/${story.id}`} key={story.id}><span className="latest-dot" aria-hidden="true" /><div><strong>{story.headline}</strong><small>{story.desk} · {story.reporter}</small></div><Status stage={story.stage} /><time>{date(story.dueDate)}</time></Link>)}
+          {(d.latestWork || []).map((story: Story) => <Link className="latest-work-row" to={`/stories/${story.id}`} key={story.id}><span className="latest-dot" aria-hidden="true" /><div><strong>{story.headline}</strong><small>{story.desk} · {story.reporter}</small></div>{story.storyType==="Advisory"?<span className="status">{advisoryLabel(story)}</span>:<Status stage={story.stage} />}<time>{date(story.dueDate)}</time></Link>)}
           {!d.latestWork?.length && <p className="empty-state">No work is assigned to your current view yet.</p>}
         </div>
       </section>
     </>
   );
+}
+function advisoryLabel(story:Story) {
+  if(story.advisoryState==="Cancelled")return "Cancelled";
+  if(story.fullReceivedAt)return "Full Story Received";
+  if(story.expectedAt && Date.parse(story.expectedAt)<Date.now())return "Overdue";
+  return story.advisoryState==="Awaiting"?"Awaiting Full Story":"Advisory Received";
+}
+function AdvisoryDesk(){
+  const [rows,setRows]=useState<Story[]>();
+  const [error,fail]=useState("");
+  const [filter,choose]=useState("All");
+  const [refresh,reload]=useState(0);
+  useEffect(()=>{
+    let active=true;
+    async function fetchDesk(){
+      const results=new Map<string,Story>();
+      for(let page=1;active;page++){
+        const response=await api<{items:Story[];pages:number}>("/stories?advisories=only&limit=50&page="+page);
+        response.items.forEach(story=>results.set(story.id,story));
+        if(page>=response.pages)break;
+      }
+      if(active){
+        setRows([...results.values()].sort((a,b)=>(Date.parse(a.expectedAt||"")||Infinity)-(Date.parse(b.expectedAt||"")||Infinity)));
+        fail("");
+      }
+    }
+    fetchDesk().catch(e=>{if(active)fail(e.message)});
+    const timer=window.setTimeout(()=>reload(n=>n+1),60000);
+    return ()=>{active=false;window.clearTimeout(timer)};
+  },[refresh]);
+  const visible=rows?.filter(story=>filter==="All"||advisoryLabel(story)===filter);
+  return <section className="newsroom">
+    <h1>Advisory Desk</h1>
+    <p>Review upcoming stories and track when reporters send the full copy. Times are shown in Manila time.</p>
+    <div className="nr-tools">
+      <select aria-label="Advisory status" value={filter} onChange={e=>choose(e.target.value)}>
+        {["All","Advisory Received","Awaiting Full Story","Overdue","Full Story Received","Cancelled"].map(label=>
+          <option key={label} value={label}>{label} ({rows?.filter(s=>label==="All"||advisoryLabel(s)===label).length||0})</option>)}
+      </select>
+      <button onClick={()=>reload(n=>n+1)}>Refresh</button>
+    </div>
+    {error?<p role="alert">{error}</p>:!visible?<p>Loading advisories…</p>:!visible.length?<p>No matching advisories.</p>:null}
+    {visible?.map(story=><article key={story.id} className="nr-row">
+      <div><Link to={"/stories/"+story.id}><strong>{story.headline}</strong></Link>
+      <small>{story.id} · {story.reporter} · {story.desk} · {story.priority} priority</small>
+      <small>{story.expectedAt?"Expected "+new Date(story.expectedAt).toLocaleString("en-PH",{timeZone:"Asia/Manila"}):"No expected time"}{story.reservedPage&&" · Page "+story.reservedPage}</small></div>
+      <strong className="advisory-label" data-late={advisoryLabel(story)==="Overdue"}>{advisoryLabel(story)}</strong>
+    </article>)}
+  </section>
 }
 function Submissions({ archived = false }: { archived?: boolean }) {
   const [rows, setRows] = useState<Story[]>([]);
@@ -768,7 +823,7 @@ function Submissions({ archived = false }: { archived?: boolean }) {
               </small>
             </div>
             <span>{s.desk}</span>
-            <Status stage={s.stage} />
+            {s.storyType==="Advisory"?<span className="status">{advisoryLabel(s)}</span>:<Status stage={s.stage} />}
             <span>{date(s.dueDate)}</span>
           </Link>
         ))}
@@ -923,7 +978,7 @@ function StoryPage({ u }: { u: Person }) {
     [feedback, setF] = useState(""),
     [preview, setPreview] = useState<AttachmentPreview>();
   const [noticeError, setNoticeError] = useState(false);
-  const canEdit = canReview && !!s && !["Layout Submitted","Final Review","Ready for Publication","Published / Archived"].includes(s.stage);
+  const canEdit = canReview && !!s && s.advisoryState!=="Cancelled" && !["Layout Submitted","Final Review","Ready for Publication","Published / Archived"].includes(s.stage);
   const [reviewOutputs, setReviewOutputs] = useState<Output[]>([]);
   const [reviewNote, setReviewNote] = useState("");
   const [confirmAction, setConfirmAction] = useState<"handoff" | "approve" | "revision" | "publish" | null>(null);
@@ -959,7 +1014,7 @@ function StoryPage({ u }: { u: Person }) {
         .catch(() => setP([]));
     else setP([]);
   },[s?.deskId,canEdit]);
-  const save = async (auto = false, handoff = false, review?: {html:string; corrections:Rule[]; version:number}) => {
+  const save = async (auto = false, handoff = false, review?: {html:string; corrections:Rule[]; version:number}, advisoryAction?:"Awaiting"|"Cancelled") => {
     if (!s || !ed) return false;
     if(auto && s.deskId!==savedDesk.current)return false;
     if (savingRef.current) {
@@ -980,6 +1035,7 @@ function StoryPage({ u }: { u: Person }) {
           body: savedBody,
           summary: s.summary,
           category: s.category,storyType:s.storyType,
+          ...(s.storyType==="Advisory"?{advisoryAction,expectedAt:s.expectedAt||null,reservedPage:s.reservedPage||""}:{}),
           priority: s.priority,
           dueDate: s.dueDate || null,
           editor: s.editorId || undefined,
@@ -1075,7 +1131,7 @@ function StoryPage({ u }: { u: Person }) {
       {manualSaving && createPortal(<div className="story-toast story-toast-pending" role="status">Saving version…</div>, document.body)}
       <section className="storytop">
         <div>
-          <Status stage={s.stage} />
+          {s.storyType==="Advisory"?<span className="status">{advisoryLabel(s)}</span>:<Status stage={s.stage} />}
           <label className="story-field-label" htmlFor="story-kicker">Kicker / section label</label>
           <input
             id="story-kicker"
@@ -1118,11 +1174,24 @@ function StoryPage({ u }: { u: Person }) {
           {canEdit && (
             <button disabled={manualSaving} onClick={() => save()}>{manualSaving ? "Saving…" : "Save version"}</button>
           )}
-          {canEdit && s.layoutArtistId && ["Received", "Pending Desk Assignment", "Desk Review", "Under Editing", "Resubmitted / Under Review", "Editorially Approved"].includes(s.stage) && <button disabled={manualSaving} onClick={() => setConfirmAction("handoff")}>Save and send to layout</button>}
+          {canEdit && s.storyType!=="Advisory" && s.layoutArtistId && ["Received", "Pending Desk Assignment", "Desk Review", "Under Editing", "Resubmitted / Under Review", "Editorially Approved"].includes(s.stage) && <button disabled={manualSaving} onClick={() => setConfirmAction("handoff")}>Save and send to layout</button>}
           {u.role !== "layout" && <Link className="workflow-link" to="/board">Open workflow board <span aria-hidden="true">→</span></Link>}
         </div>
       </section>
-      {canReview && ["Layout Submitted", "Final Review", "Ready for Publication"].includes(s.stage) && <section className="workflow-review"><h2>Layout review and publication</h2>{s.stage === "Ready for Publication" ? <><p>Confirm that the story has been published before marking it as published and archived.</p><button onClick={() => setConfirmAction("publish")}>Mark as published</button></> : <>{reviewOutputs[0] ? <><p>Latest {reviewOutputs[0].kind}: <a href={`https://drive.google.com/file/d/${encodeURIComponent(reviewOutputs[0].driveId)}/view`} target="_blank" rel="noreferrer">{reviewOutputs[0].name} ↗</a></p><label htmlFor="layout-review-note">Changes needed (required when requesting changes)</label><textarea id="layout-review-note" value={reviewNote} onChange={(e) => setReviewNote(e.target.value)} placeholder="Describe what the layout artist should change" /><div><button onClick={() => setConfirmAction("approve")}>{reviewOutputs[0].kind === "final" ? "Approve for publication" : "Approve proof"}</button><button className="quiet" onClick={() => { if (!reviewNote.trim()) { showNotice("Describe the layout changes needed first.", true); return; } setConfirmAction("revision"); }}>Request layout changes</button></div></> : <p>No layout file is available for review.</p>}</>}</section>}
+      {s.storyType==="Advisory"&&<section className="workflow-review">
+        <h2>{advisoryLabel(s)}</h2>
+        <p>The original reporter should reply in this email thread with “Story type: Full Story” on the first line, followed by the article.</p>
+        {canEdit&&<>
+          <label>Full story expected (Manila time)<input type="datetime-local"
+            value={s.expectedAt?new Date(Date.parse(s.expectedAt)+8*3600000).toISOString().slice(0,16):""}
+            onChange={e=>setS({...s,expectedAt:e.target.value?new Date(e.target.value+"+08:00").toISOString():undefined})}/></label>
+          <label>Reserved page<input placeholder="e.g. A3" maxLength={30} value={s.reservedPage||""} onChange={e=>setS({...s,reservedPage:e.target.value})}/></label>
+          {s.advisoryState!=="Awaiting"&&<button disabled={manualSaving} onClick={()=>save(false,false,undefined,"Awaiting")}>Review and await full story</button>}
+          <button disabled={manualSaving} className="quiet" onClick={()=>{if(confirm("Cancel this advisory? Its record will remain, and replies will no longer convert it."))save(false,false,undefined,"Cancelled")}}>Cancel advisory</button>
+        </>}
+      </section>}
+      {s.fullReceivedAt&&<details className="meta-panel"><summary>Full story received · View original advisory</summary><div>{text(s.originalAdvisory||"")}</div></details>}
+      {s.storyType!=="Advisory"&&canReview && ["Layout Submitted", "Final Review", "Ready for Publication"].includes(s.stage) && <section className="workflow-review"><h2>Layout review and publication</h2>{s.stage === "Ready for Publication" ? <><p>Confirm that the story has been published before marking it as published and archived.</p><button onClick={() => setConfirmAction("publish")}>Mark as published</button></> : <>{reviewOutputs[0] ? <><p>Latest {reviewOutputs[0].kind}: <a href={`https://drive.google.com/file/d/${encodeURIComponent(reviewOutputs[0].driveId)}/view`} target="_blank" rel="noreferrer">{reviewOutputs[0].name} ↗</a></p><label htmlFor="layout-review-note">Changes needed (required when requesting changes)</label><textarea id="layout-review-note" value={reviewNote} onChange={(e) => setReviewNote(e.target.value)} placeholder="Describe what the layout artist should change" /><div><button onClick={() => setConfirmAction("approve")}>{reviewOutputs[0].kind === "final" ? "Approve for publication" : "Approve proof"}</button><button className="quiet" onClick={() => { if (!reviewNote.trim()) { showNotice("Describe the layout changes needed first.", true); return; } setConfirmAction("revision"); }}>Request layout changes</button></div></> : <p>No layout file is available for review.</p>}</>}</section>}
       {confirmAction && <ConfirmDialog title={confirmAction === "handoff" ? "Send this story to layout?" : confirmAction === "publish" ? "Mark this story as published?" : confirmAction === "revision" ? "Request layout changes?" : "Approve this layout?"} detail={confirmAction === "handoff" ? "This saves your changes, approves the story for layout, and notifies the assigned artist." : confirmAction === "publish" ? "Confirm that publication has already happened. This updates the CMS record; it does not publish to a website." : confirmAction === "revision" ? "The story will return to the layout artist with your note." : "The layout artist will be notified of the review decision."} confirmLabel={confirmAction === "handoff" ? "Send to layout" : confirmAction === "publish" ? "Mark as published" : confirmAction === "revision" ? "Request changes" : "Approve"} onCancel={() => setConfirmAction(null)} onConfirm={confirmWorkflow} />}
       <section className="story-workspace">
         <article>
@@ -1151,7 +1220,8 @@ function StoryPage({ u }: { u: Person }) {
         <aside>
           <section className="meta-panel">
             <h2>Editorial details</h2>
-            <label>Story type<select disabled={!canEdit} value={s.storyType} onChange={e=>setS({...s,storyType:e.target.value})}><option>Advisory</option><option>Full Story</option></select></label>
+            {s.reservedPage&&<p>Reserved page · {s.reservedPage}</p>}
+            <label>Story type<select disabled={!canEdit||!!s.advisoryState||!!s.layoutArtistId||!["Received","Pending Desk Assignment","Desk Review","Under Editing"].includes(s.stage)} value={s.storyType} onChange={e=>setS({...s,storyType:e.target.value})}><option>Advisory</option><option>Full Story</option></select></label>
             <label>Routing desk<select disabled={!canEdit} value={s.deskId} onChange={e=>{
               const d=catalog.desks.find(d=>d._id===e.target.value);
               findCategory("");if(d)setS({...s,deskId:d._id,desk:d.name,category:"General",editorId:"",layoutArtistId:""});
@@ -1214,7 +1284,7 @@ function StoryPage({ u }: { u: Person }) {
                   ))}
               </select>
             </label>
-            <label>
+            {s.storyType!=="Advisory"&&<label>
               Layout artist
               <select
                 disabled={!canEdit}
@@ -1231,7 +1301,7 @@ function StoryPage({ u }: { u: Person }) {
                   ))}
               </select>
               {canEdit && <small>Choose an artist, then select Save and send to layout when the story is ready.</small>}
-            </label>
+            </label>}
           </section>
           <section className="meta-panel">
             <h2>Source package</h2>
@@ -1346,7 +1416,7 @@ function StoryPage({ u }: { u: Person }) {
 function Card({ s }: { s: Story }) {
   return (
     <div className="card">
-      <Status stage={s.stage} />
+      {s.storyType==="Advisory"?<span className="status">{advisoryLabel(s)}</span>:<Status stage={s.stage} />}
       <Link to={"/stories/" + s.id}>
         <h3>{s.headline}</h3>
       </Link>
@@ -1378,7 +1448,7 @@ function Board({ u }: { u: Person }) {
     async function loadBoard() {
       const items = new Map<string,Story>();
       for(let page=1; active; page++) {
-        const result = await api<{items:Story[];pages:number}>("/stories?limit=50&page="+page);
+        const result = await api<{items:Story[];pages:number}>("/stories?advisories=exclude&limit=50&page="+page);
         result.items.forEach(story=>items.set(story.id,story));
         if(page>=result.pages) break;
       }
@@ -1575,12 +1645,12 @@ function Layout({ u }: { u: Person }) {
         <article className="layout-detail">
           {s && (
             <>
-              <Status stage={s.stage} />
+              {s.storyType==="Advisory"?<span className="status">{advisoryLabel(s)}</span>:<Status stage={s.stage} />}
               <h2>{s.headline}</h2>
               <button type="button" className="button-link" onClick={copyStory}>Copy all edited story</button>
               <button type="button" className="button-link" onClick={downloadWord}>Download Word document</button>
               <p className="hint">Copies the edited story and available formatting. Original email fonts and sizes are not stored.</p>
-              <p>{s.storyType} · {s.category}</p><h3>Newspaper page assignments</h3>
+              <p>{s.storyType} · {s.category}{s.reservedPage&&" · Reserved page "+s.reservedPage}</p><h3>Newspaper page assignments</h3>
               <p className="hint">Select <b>Copy section</b> beside a page, then paste its text into your layout. Text before the first marker appears as “Unassigned beginning.” Markers are editorial instructions; final fit depends on the newspaper layout.</p>
               {newspaperSections.map((section, index) => <div className="newspaper-section" key={`${section.page}-${index}`}><strong>{section.page}</strong><button type="button" onClick={() => copySection(section.html)}>Copy section</button></div>)}
               <StoryTags key={s.id} story={s} role={u.role} inQueue readOnly={!(u.role === "layout" || hasFullAccess(u.role))}

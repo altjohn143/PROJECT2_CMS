@@ -98,6 +98,8 @@ const view = (x: any) => ({
   received: x.createdAt,
   stage: x.stage,
   priority: x.priority,
+  advisoryState:x.advisoryState || (x.storyType==="Advisory"?"Received":undefined),
+  expectedAt:x.expectedAt, reservedPage:x.reservedPage, fullReceivedAt:x.fullReceivedAt,
   storyType: x.storyType || "Full Story",
   category: x.category || "General",
   labels: x.labels || [],
@@ -516,6 +518,7 @@ app.get(
       z.object({
         q: z.string().max(120).optional(),
         stage: z.enum(stages).optional(),
+        advisories:z.enum(["only","exclude"]).optional(),
         workflow: z.enum(workflowLabels).optional(),
         category:z.string().max(80).optional(),
         excludePublished: z.enum(["true", "false"]).optional(),
@@ -529,6 +532,8 @@ app.get(
     if (!b) return;
     const f: any = {};
     if(b.category) f.category=b.category;
+    if(b.advisories==="only")f.$and=[{$or:[{storyType:"Advisory"},{fullReceivedAt:{$exists:true}}]}];
+    if(b.advisories==="exclude")f.storyType={$ne:"Advisory"};
     if (b.stage) f.stage = b.stage;
     else if (b.workflow) f.stage = { $in: matchingStages(b.workflow) };
     else if (b.excludePublished === "true") f.stage = { $ne: "Published / Archived" };
@@ -594,6 +599,7 @@ app.get(
         .select("sender subject body receivedAt scrubberMatches"),
     ]);
     s.json({
+      originalAdvisory:x.originalAdvisory,
       ...view({ ...x.toObject(), attachmentCount: attachments.length }),
       sourceSubmission: source
         ? {
@@ -711,6 +717,9 @@ app.patch(
         byline: z.string().trim().max(160).optional(),
         body: z.string().max(150000).optional(),
         summary: z.string().max(500).optional(),
+        advisoryAction:z.enum(["Awaiting","Cancelled"]).optional(),
+        expectedAt:z.string().datetime().nullable().optional(),
+        reservedPage:z.string().trim().max(30).optional(),
         storyType:z.enum(["Advisory","Full Story"]).optional(),
         category: z.string().trim().max(80).optional(),
         labels: z.array(z.string().trim().min(1).max(40)).max(12)
@@ -796,6 +805,22 @@ app.patch(
       if(name!==x.category)changes.push("Category: "+name);
     }
     if(b.storyType && b.storyType!==x.storyType)changes.push("Type: "+b.storyType);
+    const advisory=x.storyType==="Advisory";
+    const becomingAdvisory=!advisory && b.storyType==="Advisory";
+    if(x.advisoryState==="Cancelled" || (advisory && b.storyType==="Full Story") ||
+       (becomingAdvisory && (x.fullReceivedAt || !["Received","Pending Desk Assignment","Desk Review","Under Editing"].includes(x.stage))))
+      return s.status(409).json({error:"This story cannot change type here. An advisory requires a full story reply."});
+    if(b.advisoryAction && !advisory && !becomingAdvisory)return s.status(409).json({error:"Only advisories can be reviewed here."});
+    if(advisory||becomingAdvisory){
+      if(b.sendToLayout||b.layoutArtist||layout)return s.status(409).json({error:"Wait for the full story before layout."});
+      x.$where={currentVersion:b.expectedVersion};
+      x.layoutArtist=undefined;
+      x.advisoryState=b.advisoryAction||x.advisoryState||"Received";
+      if(b.expectedAt!==undefined)x.expectedAt=b.expectedAt?new Date(b.expectedAt):undefined;
+      if(b.reservedPage!==undefined)x.reservedPage=b.reservedPage;
+      if(b.advisoryAction)changes.push(b.advisoryAction==="Cancelled"?"Advisory cancelled":"Reviewed · awaiting full story");
+      if(b.advisoryAction==="Cancelled")x.stage="Withdrawn";
+    }
     const previousStage = x.stage;
     const previousLayoutArtist = String(x.layoutArtist || "");
     const handoffStages = ["Received", "Pending Desk Assignment", "Desk Review", "Under Editing", "Resubmitted / Under Review", "Editorially Approved"];
@@ -892,6 +917,7 @@ app.post(
     if (!x) return s.status(404).json({ error: "Story not found." });
     if (q.staff!.role === "editor" && !q.staff!.desks.includes(String(x.desk)))
       return s.status(403).json({ error: "Not permitted for this desk." });
+    if(x.storyType==="Advisory")return s.status(409).json({error:"Review or cancel this advisory in the Advisory Desk."});
     if (!canTransition(q.staff!.role, x.stage as Stage, b.stage))
       return s
         .status(403)
@@ -1046,6 +1072,7 @@ app.get(
     );
     if (!b) return;
     const filter: any = {
+      storyType:{$ne:"Advisory"},
       stage: {
         $in: [
           "Editorially Approved",
@@ -1124,7 +1151,7 @@ app.post(
       },
       { upsert: true, new: true },
     );
-    if (b.type === "revision_request" && story.stage !== "Revision Requested") {
+    if (story.storyType!=="Advisory" && b.type === "revision_request" && story.stage !== "Revision Requested") {
       const previous = story.stage;
       story.stage = "Revision Requested";
       await story.save();
@@ -1183,7 +1210,7 @@ app.post(
     if (!story) return s.status(404).json({ error: "Story not found." });
     if (q.staff!.role === "layout" && String(story.layoutArtist) !== q.staff!.id)
       return s.status(403).json({ error: "This story is not assigned to you." });
-    if (!["Assigned to Layout", "Layout In Progress"].includes(story.stage))
+    if (story.storyType==="Advisory" || !["Assigned to Layout", "Layout In Progress"].includes(story.stage))
       return s.status(409).json({ error: "The story is not ready for a layout submission." });
 
     if(b.kind==="final"&&!await approvedLatest(story,"proof"))return s.status(409).json({error:"Approve a proof before submitting the final file."});
@@ -1258,7 +1285,7 @@ app.post(
       return s
         .status(403)
         .json({ error: "This story is not assigned to you." });
-    if (!["Assigned to Layout", "Layout In Progress"].includes(story.stage))
+    if (story.storyType==="Advisory" || !["Assigned to Layout", "Layout In Progress"].includes(story.stage))
       return s
         .status(409)
         .json({ error: "The story is not ready for a layout submission." });
@@ -1332,7 +1359,7 @@ app.post(
       !q.staff!.desks.includes(String(story.desk))
     )
       return s.status(403).json({ error: "Not permitted for this desk." });
-    if (!["Layout Submitted", "Final Review"].includes(story.stage) || output.status !== "submitted")
+    if (story.storyType==="Advisory" || !["Layout Submitted", "Final Review"].includes(story.stage) || output.status !== "submitted")
       return s.status(409).json({ error: "This layout is no longer awaiting review." });
     const latest = await LayoutOutput.findOne({ story: story._id }).sort({ version: -1 });
     if (String(latest?._id) !== String(output._id)) return s.status(409).json({ error: "Only the latest layout version can be reviewed." });

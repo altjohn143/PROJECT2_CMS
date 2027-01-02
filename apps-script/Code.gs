@@ -4,8 +4,36 @@ function config_(){const p=PropertiesService.getScriptProperties();const c={};RE
 function installFiveMinuteTrigger(){removeTriggers();ScriptApp.newTrigger('syncSubmissions').timeBased().everyMinutes(5).create()}
 function removeTriggers(){ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()==='syncSubmissions').forEach(t=>ScriptApp.deleteTrigger(t))}
 function setupDriveFolder(){const c=config_();if(c.DRIVE_FOLDER_ID!=='CREATE_ONCE')return c.DRIVE_FOLDER_ID;const f=DriveApp.createFolder('MBI_CMS');PropertiesService.getScriptProperties().setProperty('DRIVE_FOLDER_ID',f.getId());return f.getId()}
-function syncSubmissions(){const lock=LockService.getScriptLock();if(!lock.tryLock(1000))return;try{const c=config_();if(!GmailApp.getUserLabelByName(c.SUBMISSION_LABEL))throw new Error('Submission label not found. No mail was read.');const processed=GmailApp.getUserLabelByName(c.PROCESSED_LABEL)||GmailApp.createLabel(c.PROCESSED_LABEL);const query='label:"'+c.SUBMISSION_LABEL+'" -label:"'+c.PROCESSED_LABEL+'"';const threads=GmailApp.search(query,0,c.BATCH_SIZE);threads.forEach(t=>{t.getMessages().forEach(m=>processMessage_(m,c));t.addLabel(processed)})}finally{lock.releaseLock()}}
-function processMessage_(m,c){const id=m.getId(), key='processed:'+id, p=PropertiesService.getScriptProperties();if(p.getProperty(key))return;const sender=parseSender_(m.getFrom());if(!c.ALLOWED.includes(sender.email)){p.setProperty(key,'skipped-unapproved');return}const folder=DriveApp.getFolderById(c.DRIVE_FOLDER_ID);const subfolder=getOrCreate_(folder,submissionFolderName_(sender,m.getDate(),id));const attachments=m.getAttachments({includeInlineImages:false,includeAttachments:true}).filter(a=>isAllowed_(a));const files=attachments.map((a,i)=>{const file=getOrCreateFile_(subfolder,id+'-'+i+'-'+a.getName(),a);return {sourceAttachmentId:id+':'+i,name:a.getName(),mimeType:a.getContentType(),bytes:a.getBytes().length,kind:kind_(a.getContentType(),a.getName()),driveId:file.getId(),accessStatus:'pending'}}).concat(driveLinkAttachments_(m.getPlainBody(),id));const payload={messageId:id,threadId:m.getThread().getId(),sender,subject:m.getSubject()||'(no subject)',body:m.getPlainBody(),receivedAt:m.getDate().toISOString(),attachments:files};const raw=JSON.stringify(payload),timestamp=String(Date.now()),signature=Utilities.computeHmacSha256Signature(timestamp+'.'+raw,c.INGESTION_SHARED_SECRET).map(b=>('0'+(b&255).toString(16)).slice(-2)).join('');const response=UrlFetchApp.fetch(c.API_URL,{method:'post',contentType:'application/json',payload:raw,headers:{'X-MBI-Timestamp':timestamp,'X-MBI-Signature':signature},muteHttpExceptions:true});if(response.getResponseCode()>=200&&response.getResponseCode()<300)p.setProperty(key,'1');else throw new Error('API rejected '+id+': '+response.getResponseCode())}
+function syncSubmissions(){const lock=LockService.getScriptLock();if(!lock.tryLock(1000))return;try{const c=config_();if(!GmailApp.getUserLabelByName(c.SUBMISSION_LABEL))throw new Error('Submission label not found. No mail was read.');const processed=GmailApp.getUserLabelByName(c.PROCESSED_LABEL)||GmailApp.createLabel(c.PROCESSED_LABEL);const query='label:"'+c.SUBMISSION_LABEL+'" -label:"'+c.PROCESSED_LABEL+'"';const threads=GmailApp.search(query,0,c.BATCH_SIZE);threads.forEach(t=>{t.getMessages().forEach(m=>processMessage_(m,c));t.addLabel(processed)});checkAdvisoryReplies_(c)}finally{lock.releaseLock()}}
+function processMessage_(m,c){const id=m.getId(), key='processed:'+id, p=PropertiesService.getScriptProperties();if(p.getProperty(key))return;const sender=parseSender_(m.getFrom());if(!c.ALLOWED.includes(sender.email)){p.setProperty(key,'skipped-unapproved');return}const folder=DriveApp.getFolderById(c.DRIVE_FOLDER_ID);const subfolder=getOrCreate_(folder,submissionFolderName_(sender,m.getDate(),id));const attachments=m.getAttachments({includeInlineImages:false,includeAttachments:true}).filter(a=>isAllowed_(a));const files=attachments.map((a,i)=>{const file=getOrCreateFile_(subfolder,id+'-'+i+'-'+a.getName(),a);return {sourceAttachmentId:id+':'+i,name:a.getName(),mimeType:a.getContentType(),bytes:a.getBytes().length,kind:kind_(a.getContentType(),a.getName()),driveId:file.getId(),accessStatus:'pending'}}).concat(driveLinkAttachments_(m.getPlainBody(),id));const payload={messageId:id,threadId:m.getThread().getId(),sender,subject:m.getSubject()||'(no subject)',body:m.getPlainBody(),receivedAt:m.getDate().toISOString(),attachments:files};const raw=JSON.stringify(payload),timestamp=String(Date.now()),signature=Utilities.computeHmacSha256Signature(timestamp+'.'+raw,c.INGESTION_SHARED_SECRET).map(b=>('0'+(b&255).toString(16)).slice(-2)).join('');const response=UrlFetchApp.fetch(c.API_URL,{method:'post',contentType:'application/json',payload:raw,headers:{'X-MBI-Timestamp':timestamp,'X-MBI-Signature':signature},muteHttpExceptions:true});if(response.getResponseCode()<200||response.getResponseCode()>=300)throw new Error('API rejected '+id+': '+response.getResponseCode());
+  const result=JSON.parse(response.getContentText());
+  const watch='advisory:'+payload.threadId;
+  if(result.watchAdvisory===true)p.setProperty(watch,String(Date.now()));
+  if(result.watchAdvisory===false)p.deleteProperty(watch);
+  p.setProperty(key,'1');
+}
+
+// Revisit a bounded, rotating batch because Gmail can retain the processed label on replies.
+function checkAdvisoryReplies_(c){
+  const props=PropertiesService.getScriptProperties();
+  const keys=props.getKeys().filter(k=>k.indexOf('advisory:')===0).sort();
+  if(!keys.length)return;
+  const cursor=Number(props.getProperty('advisoryCursor')||0)%keys.length;
+  const count=Math.min(c.BATCH_SIZE,keys.length);
+  props.setProperty('advisoryCursor',String((cursor+count)%keys.length));
+  for(let i=0;i<count;i++){
+    const key=keys[(cursor+i)%keys.length];
+    const thread=GmailApp.getThreadById(key.slice('advisory:'.length));
+    if(!thread||!thread.getLabels().some(label=>label.getName()===c.SUBMISSION_LABEL)){
+      props.deleteProperty(key);
+      continue;
+    }
+    for(const message of thread.getMessages()){
+      if(!props.getProperty(key))break;
+      processMessage_(message,c);
+    }
+  }
+}
 function parseSender_(raw){const m=raw.match(/^(.*)<([^>]+)>$/);return {name:(m?m[1]:raw).trim().replace(/^"|"$/g,''),email:(m?m[2]:raw).trim().toLowerCase()}}
 function submissionFolderName_(sender,date,messageId){const stamp=Utilities.formatDate(date,Session.getScriptTimeZone(),'yyyy-MM-dd HH.mm.ss');const person=(sender.name||sender.email.split('@')[0]).replace(/[\\/:*?"<>|]/g,'').replace(/\s+/g,' ').trim().slice(0,80)||'Unknown sender';return stamp+' — '+person+' — MBI-'+messageId.slice(-6)}
 function getOrCreate_(parent,name){const found=parent.getFoldersByName(name);return found.hasNext()?found.next():parent.createFolder(name)}
