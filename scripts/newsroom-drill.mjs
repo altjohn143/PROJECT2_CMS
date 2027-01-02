@@ -82,6 +82,21 @@ try{
  assert.equal((await ingest(brief)).watchAdvisory,true)
  await page.goto(root+'/advisories')
  await page.getByText('Upcoming briefing').click()
+ const headline=page.getByLabel('Headline',{exact:true})
+ await headline.fill('Mandatory digital reporting system aims to streamline global shipping operations')
+ for(const width of [1280,375]){
+   await page.setViewportSize({width,height:800})
+   await page.waitForFunction(()=>{
+     const h=document.querySelector('.headline-input')
+     return h.scrollWidth<=h.clientWidth && h.scrollHeight<=h.clientHeight && h.clientHeight>60
+   })
+   assert.ok(await page.locator('.desk-filter input').evaluate(el=>{
+     const select=document.querySelector('.meta-panel select')
+     return el.offsetWidth===select.offsetWidth && Math.abs(el.offsetHeight-select.offsetHeight)<=2
+   }))
+ }
+ await page.setViewportSize({width:1280,height:800})
+ await headline.fill('Upcoming briefing')
  await page.getByLabel('Reserved page').fill('A3')
  await page.getByLabel('Full story expected').fill('2020-01-01T15:00')
  const reviewSaved=page.waitForResponse(r=>r.request().method()==='PATCH'&&r.url().includes('/stories/'))

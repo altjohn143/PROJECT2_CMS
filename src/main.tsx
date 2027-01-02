@@ -965,6 +965,28 @@ function StoryTags({ story, role, update, readOnly = false, inQueue = false }: {
   </div>;
 }
 
+function Headline({value,disabled,onChange}:{value:string;disabled:boolean;onChange:(value:string)=>void}) {
+  const ref=React.useRef<HTMLTextAreaElement>(null);
+  React.useLayoutEffect(()=>{
+    const field=ref.current!;
+    const fit=()=>{
+      field.style.height="auto";
+      field.style.height=field.scrollHeight+"px";
+    };
+    fit();
+    const observer=new ResizeObserver(fit);
+    observer.observe(field.parentElement!);
+    document.fonts.addEventListener("loadingdone",fit);
+    return ()=>{
+      observer.disconnect();
+      document.fonts.removeEventListener("loadingdone",fit);
+    };
+  },[value]);
+  return <textarea ref={ref} aria-label="Headline" className="headline-input"
+    rows={1} maxLength={180} disabled={disabled} value={value}
+    onKeyDown={e=>{if(e.key==="Enter"&&!e.nativeEvent.isComposing)e.preventDefault()}}
+    onChange={e=>onChange(e.target.value.replace(/[\r\n]+/g," "))}/>;
+}
 function StoryPage({ u }: { u: Person }) {
   const catalog=useCatalog(api);
   const [categoryQuery,findCategory]=useState("");
@@ -1142,12 +1164,7 @@ function StoryPage({ u }: { u: Person }) {
             placeholder="Kicker / section label"
             value={s.kicker}
           />
-          <input
-            className="headline-input"
-            disabled={!canEdit}
-            value={s.headline}
-            onChange={(e) => setS({ ...s, headline: e.target.value })}
-          />
+          <Headline disabled={!canEdit} value={s.headline} onChange={headline=>setS({...s,headline})}/>
           <label className="story-field-label" htmlFor="story-deck">Dropper / deck</label>
           <textarea
             id="story-deck"
@@ -1229,8 +1246,10 @@ function StoryPage({ u }: { u: Person }) {
             <option value={s.deskId}>{s.desk}</option>
             {catalog.desks.filter(d=>d._id!==s.deskId&&(hasFullAccess(u.role)||u.desks?.includes(d._id))).map(d=><option key={d.slug} value={d._id}>{d.name}</option>)}
             </select></label>
-            {canEdit&&<small>Changing desks clears assignments and resets the category. Autosave pauses until you save the new desk.</small>}
-            {canEdit&&<input type="search" aria-label="Search desk categories" placeholder="Filter desk categories" value={categoryQuery} onChange={e=>findCategory(e.target.value)}/>}
+            {canEdit&&<small className="desk-help">Changing desks clears assignments and resets the category. Autosave resumes when you save.</small>}
+            {canEdit&&<label className="desk-filter">Filter desk categories
+              <input type="search" aria-label="Search desk categories" placeholder="Search categories" value={categoryQuery} onChange={e=>findCategory(e.target.value)}/>
+            </label>}
             <label>Category<select disabled={!canEdit} value={s.category} onChange={e=>setS({...s,category:e.target.value})}>
             <option>{s.category}</option>{s.category!=="General"&&<option>General</option>}
             {catalog.categories.filter(c=>c.name.toLowerCase().includes(categoryQuery.toLowerCase())&&!c.archived&&c.name!==s.category&&c.desks.includes(catalog.desks.find(d=>d._id===s.deskId)?.slug||"")).map(c=><option key={c.slug}>{c.name}</option>)}
